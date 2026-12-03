@@ -98,6 +98,11 @@ func (m *Model) executeKeybinding(key string) tea.Cmd {
 
 			switch data := currRowData.(type) {
 			case *prrow.Data:
+				if keybinding.Prompt != "" {
+					if s := m.getCurrSection(); s != nil {
+						return m.promptConfirmation(s, "custom:"+keybinding.Key)
+					}
+				}
 				return m.runCustomPRCommand(keybinding.Command, data)
 			}
 		}

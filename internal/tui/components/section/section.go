@@ -525,6 +525,14 @@ func (m *BaseModel) GetPromptConfirmation() string {
 			prompt = "Enter PR title: "
 		case m.PromptConfirmationAction == "done_all" && m.Ctx.View == config.NotificationsView:
 			prompt = "Are you sure you want to mark all as done? (y/N) "
+		case strings.HasPrefix(m.PromptConfirmationAction, "custom:") && m.Ctx.View == config.PRsView:
+			k := strings.TrimPrefix(m.PromptConfirmationAction, "custom:")
+			for _, kb := range m.Ctx.Config.Keybindings.Prs {
+				if kb.Key == k && kb.Prompt != "" {
+					prompt = kb.Prompt + " (y/N) "
+					break
+				}
+			}
 		}
 
 		m.PromptConfirmationBox.SetPrompt(prompt)

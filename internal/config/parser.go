@@ -208,6 +208,8 @@ type Keybinding struct {
 	Command string `yaml:"command,omitempty"`
 	Builtin string `yaml:"builtin,omitempty"`
 	Name    string `yaml:"name,omitempty"`
+	// Prompt, when set, asks a y/N question in the footer before running Command.
+	Prompt string `yaml:"prompt,omitempty"`
 }
 
 func (kb Keybinding) NewBinding(previous *key.Binding) key.Binding {

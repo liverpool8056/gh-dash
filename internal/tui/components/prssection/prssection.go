@@ -3,6 +3,7 @@ package prssection
 import (
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 
 	"charm.land/bubbles/v2/key"
@@ -97,6 +98,9 @@ func (m *Model) Update(msg tea.Msg) (section.Section, tea.Cmd) {
 				pr := m.GetCurrRow()
 				sid := tasks.SectionIdentifier{Id: m.Id, Type: SectionType}
 				if input == "Y" || input == "y" {
+					if k, ok := strings.CutPrefix(action, "custom:"); ok {
+						cmd = func() tea.Msg { return constants.CustomKeybindingConfirmedMsg{Key: k} }
+					}
 					switch action {
 					case "close":
 						cmd = tasks.ClosePR(m.Ctx, sid, pr)

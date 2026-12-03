@@ -737,6 +737,16 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case userFetchedMsg:
 		m.ctx.User = msg.user
 
+	case constants.CustomKeybindingConfirmedMsg:
+		if d, ok := currRowData.(*prrow.Data); ok {
+			for _, kb := range m.ctx.Config.Keybindings.Prs {
+				if kb.Key == msg.Key && kb.Command != "" {
+					return m, m.runCustomPRCommand(kb.Command, d)
+				}
+			}
+		}
+		return m, nil
+
 	case constants.TaskFinishedMsg:
 		task, ok := m.tasks[msg.TaskId]
 		if ok {
