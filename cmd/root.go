@@ -240,7 +240,7 @@ func init() {
 		zone.NewGlobal()
 
 		model := tui.NewModel(
-			config.Location{RepoPath: gitRepoPath, ConfigFlag: cfgFlag},
+			config.Location{RepoPath: gitRepoPath, ConfigFlag: cfgFlag, SkipGlobalConfig: true},
 			tui.Repositories{GitRepo: gitRepo, GHRepo: &ghRepo},
 		)
 
