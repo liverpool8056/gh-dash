@@ -140,6 +140,7 @@ func (b *Branch) renderTitle() string {
 		b.PR.State,
 		b.PR.Title,
 		b.PR.Number,
+		"",
 	)
 }
 

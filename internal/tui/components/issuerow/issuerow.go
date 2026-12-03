@@ -78,6 +78,7 @@ func (issue *Issue) renderTitle(isSelected bool) string {
 		issue.Data.State,
 		issue.Data.Title,
 		issue.Data.Number,
+		"",
 	)
 	if issue.Data.IssueType == nil {
 		return title

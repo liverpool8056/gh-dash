@@ -437,11 +437,26 @@ func GetSectionColumns(
 func (m Model) BuildRows() []table.Row {
 	var rows []table.Row
 	currItem := m.Table.GetCurrItem()
+	// Per-repo set of head branches of open PRs, to detect stacked PRs.
+	openHeadRefs := map[string]map[string]bool{}
+	for _, pr := range m.Prs {
+		if pr.Primary == nil || pr.Primary.State != "OPEN" {
+			continue
+		}
+		repo := pr.Primary.Repository.NameWithOwner
+		if openHeadRefs[repo] == nil {
+			openHeadRefs[repo] = map[string]bool{}
+		}
+		openHeadRefs[repo][pr.Primary.HeadRefName] = true
+	}
 	for i, currPr := range m.Prs {
+		stacked := currPr.Primary != nil && currPr.Primary.State == "OPEN" &&
+			openHeadRefs[currPr.Primary.Repository.NameWithOwner][currPr.Primary.BaseRefName]
 		prModel := prrow.PullRequest{
 			Ctx:     m.Ctx,
 			Data:    &currPr,
 			Columns: m.Table.Columns, ShowAuthorIcon: m.ShowAuthorIcon,
+			IsStacked: stacked,
 		}
 		rows = append(
 			rows,
