@@ -34,6 +34,7 @@ const (
 	ChangesRequestedIcon = ""
 	DotIcon              = ""
 	SmallDotIcon         = "⋅"
+	StackIcon            = "\uebd2" // nf-cod-layers
 	HorizontalLineIcon   = "─"
 	EmptyIcon            = ""
 	FailureIcon          = "󰅙"

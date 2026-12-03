@@ -434,14 +434,97 @@ func GetSectionColumns(
 	}
 }
 
+type openPRRef struct {
+	number  int
+	baseRef string
+}
+
+type openPRIndex struct {
+	byHead   map[string]map[string]openPRRef
+	hasChild map[string]map[string]bool
+}
+
+func buildOpenPRIndex(prs []prrow.Data) openPRIndex {
+	idx := openPRIndex{
+		byHead:   map[string]map[string]openPRRef{},
+		hasChild: map[string]map[string]bool{},
+	}
+	for _, pr := range prs {
+		if pr.Primary == nil || pr.Primary.State != "OPEN" {
+			continue
+		}
+		repo := pr.Primary.Repository.NameWithOwner
+		if idx.byHead[repo] == nil {
+			idx.byHead[repo] = map[string]openPRRef{}
+		}
+		head := pr.Primary.HeadRefName
+		if existing, ok := idx.byHead[repo][head]; !ok || pr.Primary.Number < existing.number {
+			idx.byHead[repo][head] = openPRRef{
+				number:  pr.Primary.Number,
+				baseRef: pr.Primary.BaseRefName,
+			}
+		}
+		if pr.Primary.BaseRefName != head {
+			if idx.hasChild[repo] == nil {
+				idx.hasChild[repo] = map[string]bool{}
+			}
+			idx.hasChild[repo][pr.Primary.BaseRefName] = true
+		}
+	}
+	return idx
+}
+
+// resolveStackInfo walks up BaseRefName -> HeadRefName links among open PRs in
+// the same repo. It returns whether the PR is part of a stack (either stacked on
+// another open PR or the bottom PR of a stack), the bottom (root) PR number,
+// and the 1-indexed position in the stack.
+func resolveStackInfo(
+	pr *data.PullRequestData,
+	idx openPRIndex,
+) (isStacked bool, rootNumber int, position int) {
+	if pr == nil || pr.State != "OPEN" {
+		return false, 0, 0
+	}
+	repo := pr.Repository.NameWithOwner
+	repoRefs := idx.byHead[repo]
+	if len(repoRefs) == 0 {
+		return false, 0, 0
+	}
+
+	visited := map[int]bool{pr.Number: true}
+	root := pr.Number
+	pos := 1
+	baseRef := pr.BaseRefName
+	for {
+		parent, ok := repoRefs[baseRef]
+		if !ok || visited[parent.number] {
+			break
+		}
+		visited[parent.number] = true
+		root = parent.number
+		pos++
+		baseRef = parent.baseRef
+	}
+	if pos <= 1 && !idx.hasChild[repo][pr.HeadRefName] {
+		return false, 0, 0
+	}
+	return true, root, pos
+}
+
 func (m Model) BuildRows() []table.Row {
 	var rows []table.Row
 	currItem := m.Table.GetCurrItem()
+	openIdx := buildOpenPRIndex(m.Prs)
 	for i, currPr := range m.Prs {
+		stacked, stackRoot, stackPos := resolveStackInfo(currPr.Primary, openIdx)
 		prModel := prrow.PullRequest{
-			Ctx:     m.Ctx,
-			Data:    &currPr,
-			Columns: m.Table.Columns, ShowAuthorIcon: m.ShowAuthorIcon,
+			Ctx:             m.Ctx,
+			Data:            &currPr,
+			Columns:         m.Table.Columns,
+			ShowAuthorIcon:  m.ShowAuthorIcon,
+			IsStacked:       stacked,
+			StackRootNumber: stackRoot,
+			StackPosition:   stackPos,
 		}
 		rows = append(
 			rows,

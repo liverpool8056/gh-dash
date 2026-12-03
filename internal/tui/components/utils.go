@@ -40,10 +40,14 @@ func RenderIssueTitle(
 	state string,
 	title string,
 	number int,
+	numberIcon string,
 ) string {
 	prNumber := ""
 	if ctx.Config.Theme.Ui.Table.Compact {
 		prNumber = fmt.Sprintf("#%d ", number)
+		if numberIcon != "" {
+			prNumber += numberIcon + " "
+		}
 		var prNumberFg compat.AdaptiveColor
 		if state != "OPEN" {
 			prNumberFg = ctx.Theme.FaintText
