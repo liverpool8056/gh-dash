@@ -25,6 +25,7 @@ import (
 	"github.com/dlvhdr/gh-dash/v4/internal/tui/components/notificationrow"
 	"github.com/dlvhdr/gh-dash/v4/internal/tui/components/notificationssection"
 	"github.com/dlvhdr/gh-dash/v4/internal/tui/components/notificationview"
+	"github.com/dlvhdr/gh-dash/v4/internal/tui/components/prfuzzy"
 	"github.com/dlvhdr/gh-dash/v4/internal/tui/components/prrow"
 	"github.com/dlvhdr/gh-dash/v4/internal/tui/components/prssection"
 	"github.com/dlvhdr/gh-dash/v4/internal/tui/components/prview"
@@ -2251,4 +2252,95 @@ func TestNotificationCommandTemplateVariables(t *testing.T) {
 			require.Equal(t, tc.expected, result)
 		})
 	}
+}
+
+func newTestPRModelForFuzzy(t *testing.T) *Model {
+	t.Helper()
+	cfg, err := config.ParseConfig(config.Location{
+		ConfigFlag:       "../config/testdata/test-config.yml",
+		SkipGlobalConfig: true,
+	})
+	require.NoError(t, err)
+
+	ctx := &context.ProgramContext{
+		Config:            &cfg,
+		View:              config.PRsView,
+		ScreenWidth:       120,
+		ScreenHeight:      40,
+		MainContentWidth:  120,
+		MainContentHeight: 34,
+		StartTask: func(task context.Task) tea.Cmd {
+			return nil
+		},
+	}
+	ctx.Theme = theme.ParseTheme(ctx.Config)
+	ctx.Styles = context.InitStyles(ctx.Theme)
+
+	prSec := prssection.NewModel(0, ctx, cfg.PRSections[0], time.Now(), time.Now())
+	makePR := func(num int, author, title string) prrow.Data {
+		pr := &data.PullRequestData{
+			Number: num,
+			Title:  title,
+			State:  "OPEN",
+		}
+		pr.Author.Login = author
+		pr.Repository.NameWithOwner = "owner/repo"
+		return prrow.Data{Primary: pr}
+	}
+	prSec.Prs = []prrow.Data{
+		makePR(101, "bob", "Initial setup"),
+		makePR(202, "alice", "Fix flaky auth check"),
+		makePR(303, "carol", "Improve cache hit ratio"),
+	}
+	prSec.Table.SetRows(prSec.BuildRows())
+
+	m := &Model{
+		ctx:              ctx,
+		keys:             keys.Keys,
+		footer:           footer.NewModel(ctx),
+		sidebar:          sidebar.NewModel(),
+		prView:           prview.NewModel(ctx),
+		issueSidebar:     issueview.NewModel(ctx),
+		branchSidebar:    branchsidebar.NewModel(ctx),
+		notificationView: notificationview.NewModel(ctx),
+		prFuzzy:          prfuzzy.NewModel(ctx),
+		tabs:             tabs.NewModel(ctx),
+		prs:              []section.Section{&prSec},
+		tasks:            map[string]context.Task{},
+	}
+	return m
+}
+
+func TestPRFuzzySearch_OpenMatchJumpAndCancel(t *testing.T) {
+	// Open with alt+/ and jump by author/title
+	m := newTestPRModelForFuzzy(t)
+	m.Update(tea.KeyPressMsg{Code: '/', Mod: tea.ModAlt})
+	require.True(t, m.prFuzzy.IsOpen(), "alt+/ should open PR fuzzy finder in PRsView")
+
+	for _, r := range "alice" {
+		m.Update(tea.KeyPressMsg{Code: r, Text: string(r)})
+	}
+	m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+	require.False(t, m.prFuzzy.IsOpen(), "enter should close PR fuzzy finder")
+	require.Equal(t, 1, m.getCurrSection().CurrRow(), "enter should jump selection to #202 (index 1)")
+
+	// Open with macOS composed ÷ and jump by PR number
+	m.Update(tea.KeyPressMsg{Code: '÷', Text: "÷"})
+	require.True(t, m.prFuzzy.IsOpen(), "÷ (option+/) should open PR fuzzy finder in PRsView")
+	for _, r := range "303" {
+		m.Update(tea.KeyPressMsg{Code: r, Text: string(r)})
+	}
+	m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+	require.False(t, m.prFuzzy.IsOpen())
+	require.Equal(t, 2, m.getCurrSection().CurrRow(), "enter should jump selection to #303 (index 2)")
+
+	// Re-open, filter, and cancel with Esc leaves CurrRow unchanged
+	m.Update(tea.KeyPressMsg{Code: '/', Mod: tea.ModAlt})
+	require.True(t, m.prFuzzy.IsOpen())
+	for _, r := range "101" {
+		m.Update(tea.KeyPressMsg{Code: r, Text: string(r)})
+	}
+	m.Update(tea.KeyPressMsg{Code: tea.KeyEscape})
+	require.False(t, m.prFuzzy.IsOpen())
+	require.Equal(t, 2, m.getCurrSection().CurrRow(), "esc should leave selection unchanged")
 }
