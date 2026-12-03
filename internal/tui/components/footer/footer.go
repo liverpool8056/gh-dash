@@ -176,14 +176,18 @@ func (m *Model) renderViewSwitcher(ctx *context.ProgramContext) string {
 		user = ctx.Styles.Common.FooterStyle.Render("@" + ctx.User)
 	}
 
-	view := lipgloss.JoinHorizontal(
-		lipgloss.Top,
+	parts := []string{
 		ctx.Styles.ViewSwitcher.ViewsSeparator.PaddingLeft(1).
 			Render(m.renderViewButton(config.NotificationsView)),
 		ctx.Styles.ViewSwitcher.ViewsSeparator.Render(viewSeparator),
 		m.renderViewButton(config.PRsView),
-		ctx.Styles.ViewSwitcher.ViewsSeparator.Render(viewSeparator),
-		m.renderViewButton(config.IssuesView),
+	}
+	if len(ctx.Config.IssuesSections) > 0 {
+		parts = append(parts,
+			ctx.Styles.ViewSwitcher.ViewsSeparator.Render(viewSeparator),
+			m.renderViewButton(config.IssuesView))
+	}
+	parts = append(parts,
 		lipgloss.NewStyle().Background(ctx.Styles.Common.FooterStyle.GetBackground()).Foreground(
 			ctx.Styles.ViewSwitcher.ViewsSeparator.GetBackground()).Render(" "),
 		repo,
@@ -191,6 +195,7 @@ func (m *Model) renderViewSwitcher(ctx *context.ProgramContext) string {
 		user,
 		ctx.Styles.Common.FooterStyle.Foreground(m.ctx.Theme.FaintBorder).Render(" │"),
 	)
+	view := lipgloss.JoinHorizontal(lipgloss.Top, parts...)
 
 	return ctx.Styles.ViewSwitcher.Root.Render(view)
 }

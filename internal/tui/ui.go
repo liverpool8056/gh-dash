@@ -1595,28 +1595,16 @@ func (m *Model) switchSelectedView() tea.Cmd {
 		m.notificationView.ClearSubject()
 	}
 
-	// View cycle: Notifications → PRs → Issues (→ Repo if enabled) → Notifications
-	if repoFF {
-		switch m.ctx.View {
-		case config.NotificationsView:
-			m.ctx.View = config.PRsView
-		case config.PRsView:
-			m.ctx.View = config.IssuesView
-		case config.IssuesView:
-			m.ctx.View = config.RepoView
-		case config.RepoView:
-			m.ctx.View = config.NotificationsView
-		}
-	} else {
-		switch m.ctx.View {
-		case config.NotificationsView:
-			m.ctx.View = config.PRsView
-		case config.PRsView:
-			m.ctx.View = config.IssuesView
-		default:
-			m.ctx.View = config.NotificationsView
-		}
+	// View cycle: Notifications → PRs → Issues (if any sections) (→ Repo if enabled) → Notifications
+	views := []config.ViewType{config.NotificationsView, config.PRsView}
+	if len(m.ctx.Config.IssuesSections) > 0 {
+		views = append(views, config.IssuesView)
 	}
+	if repoFF {
+		views = append(views, config.RepoView)
+	}
+	currIdx := slices.Index(views, m.ctx.View)
+	m.ctx.View = views[(currIdx+1)%len(views)]
 
 	m.syncMainContentDimensions()
 	m.setCurrSectionId(0)
