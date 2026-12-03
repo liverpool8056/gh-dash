@@ -35,6 +35,7 @@ import (
 	"github.com/dlvhdr/gh-dash/v4/internal/tui/components/notificationrow"
 	"github.com/dlvhdr/gh-dash/v4/internal/tui/components/notificationssection"
 	"github.com/dlvhdr/gh-dash/v4/internal/tui/components/notificationview"
+	"github.com/dlvhdr/gh-dash/v4/internal/tui/components/prfuzzy"
 	"github.com/dlvhdr/gh-dash/v4/internal/tui/components/prrow"
 	"github.com/dlvhdr/gh-dash/v4/internal/tui/components/prssection"
 	"github.com/dlvhdr/gh-dash/v4/internal/tui/components/prview"
@@ -57,6 +58,7 @@ type Model struct {
 	issueSidebar     issueview.Model
 	branchSidebar    branchsidebar.Model
 	notificationView notificationview.Model
+	prFuzzy          prfuzzy.Model
 	currSectionId    int
 	footer           footer.Model
 	repo             section.Section
@@ -120,6 +122,7 @@ func NewModel(location config.Location, repos Repositories) Model {
 	m.issueSidebar = issueview.NewModel(m.ctx)
 	m.branchSidebar = branchsidebar.NewModel(m.ctx)
 	m.notificationView = notificationview.NewModel(m.ctx)
+	m.prFuzzy = prfuzzy.NewModel(m.ctx)
 	m.tabs = tabs.NewModel(m.ctx)
 
 	return m
@@ -204,6 +207,17 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.KeyMsg:
 		log.Info("Key pressed", "key", msg.String())
 		m.ctx.Error = nil
+
+		if m.prFuzzy.IsOpen() {
+			prIdx, confirmed, fzCmd := m.prFuzzy.Update(msg)
+			if confirmed {
+				if prSection, ok := currSection.(*prssection.Model); ok {
+					prSection.SelectPRAt(prIdx)
+					return m, tea.Batch(fzCmd, m.onViewedRowChanged())
+				}
+			}
+			return m, fzCmd
+		}
 
 		if currSection != nil && (currSection.IsSearchFocused() ||
 			currSection.IsPromptConfirmationFocused()) {
@@ -493,6 +507,12 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				m.prView.SetSummaryViewMore()
 				m.syncSidebar()
 				return m, nil
+
+			case key.Matches(msg, keys.PRKeys.FuzzyFind):
+				if prSection, ok := currSection.(*prssection.Model); ok {
+					cmd = m.prFuzzy.Open(prSection.Config.Title, prSection.Prs, prSection.CurrRow())
+					return m, cmd
+				}
 			}
 		case m.ctx.View == config.IssuesView:
 			switch {
@@ -908,6 +928,11 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.ctx.Error = msg.Err
 	}
 
+	if m.prFuzzy.IsOpen() {
+		_, _, fzCmd := m.prFuzzy.Update(msg)
+		cmds = append(cmds, fzCmd)
+	}
+
 	m.syncProgramContext()
 
 	var bsCmd tea.Cmd
@@ -1043,6 +1068,14 @@ func (m *Model) View() tea.View {
 		layers = append(layers, lipgloss.NewLayer(issueCmp).X(previewPos.X+3).Y(y))
 	}
 
+	if fuzzyView := m.prFuzzy.View(); fuzzyView != "" {
+		w := lipgloss.Width(fuzzyView)
+		h := lipgloss.Height(fuzzyView)
+		x := max(0, (m.ctx.ScreenWidth-w)/2)
+		y := max(common.HeaderHeight+1, (m.ctx.ScreenHeight-h)/3)
+		layers = append(layers, lipgloss.NewLayer(fuzzyView).X(x).Y(y))
+	}
+
 	comp := lipgloss.NewCompositor(layers...)
 	v.SetContent(comp.Render())
 
@@ -1131,6 +1164,7 @@ func (m *Model) syncProgramContext() {
 	m.issueSidebar.UpdateProgramContext(m.ctx)
 	m.branchSidebar.UpdateProgramContext(m.ctx)
 	m.notificationView.UpdateProgramContext(m.ctx)
+	m.prFuzzy.UpdateProgramContext(m.ctx)
 }
 
 func (m *Model) updateSection(id int, sType string, msg tea.Msg) (cmd tea.Cmd) {
@@ -1155,6 +1189,11 @@ func (m *Model) updateSection(id int, sType string, msg tea.Msg) (cmd tea.Cmd) {
 	currSection := m.getCurrSection()
 	if currSection != nil && id == currSection.GetId() {
 		if _, ok := msg.(prssection.SectionPullRequestsFetchedMsg); ok {
+			if m.prFuzzy.IsOpen() {
+				if prSection, ok := currSection.(*prssection.Model); ok {
+					m.prFuzzy.SetItems(prSection.Prs)
+				}
+			}
 			cmd = m.onViewedRowChanged()
 		}
 	}

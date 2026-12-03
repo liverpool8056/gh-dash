@@ -56,7 +56,17 @@ func NewModel(
 
 func (m *Model) SetNumItems(numItems int) {
 	m.NumCurrentItems = numItems
-	m.bottomBoundId = utils.Min(m.NumCurrentItems-1, m.getNumPrsPerPage()-1)
+	if m.NumCurrentItems <= 0 {
+		m.topBoundId = 0
+		m.bottomBoundId = -1
+		return
+	}
+	perPage := utils.Max(1, m.getNumPrsPerPage())
+	maxTop := utils.Max(0, m.NumCurrentItems-perPage)
+	if m.topBoundId > maxTop {
+		m.topBoundId = maxTop
+	}
+	m.bottomBoundId = utils.Min(m.NumCurrentItems-1, m.topBoundId+perPage-1)
 }
 
 func (m *Model) SetTotalItems(total int) {
@@ -84,6 +94,29 @@ func (m *Model) ResetCurrItem() {
 }
 
 func (m *Model) GetCurrItem() int {
+	return m.currId
+}
+
+func (m *Model) SetCurrItem(idx int) int {
+	if m.NumCurrentItems <= 0 {
+		m.currId = 0
+		m.topBoundId = 0
+		m.bottomBoundId = -1
+		m.viewport.GotoTop()
+		return 0
+	}
+	idx = utils.Max(0, utils.Min(idx, m.NumCurrentItems-1))
+	m.currId = idx
+
+	perPage := utils.Max(1, m.getNumPrsPerPage())
+	if idx < m.topBoundId {
+		m.topBoundId = idx
+		m.bottomBoundId = utils.Min(m.NumCurrentItems-1, m.topBoundId+perPage-1)
+	} else if idx > m.bottomBoundId {
+		m.bottomBoundId = idx
+		m.topBoundId = utils.Max(0, m.bottomBoundId-perPage+1)
+	}
+	m.viewport.SetYOffset(m.topBoundId * m.ListItemHeight)
 	return m.currId
 }
 

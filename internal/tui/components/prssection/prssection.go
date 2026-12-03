@@ -491,6 +491,15 @@ func (m *Model) GetCurrRow() data.RowData {
 	return &pr
 }
 
+func (m *Model) SelectPRAt(idx int) {
+	if idx < 0 || idx >= len(m.Prs) {
+		return
+	}
+	m.Table.SetCurrItem(idx)
+	m.Table.SetRows(m.BuildRows())
+	m.Table.SetCurrItem(idx)
+}
+
 func (m *Model) FetchNextPageSectionRows() []tea.Cmd {
 	if m == nil {
 		return nil
