@@ -88,6 +88,12 @@ codesign --verify --verbose "$EXT_BIN"
 strings "$EXT_BIN" | grep "search(type: ISSUE_ADVANCED"
 "$EXT_BIN" --version
 
+MANIFEST_FILE="${EXT_DIR}/manifest.yml"
+if [[ -f "$MANIFEST_FILE" && "$UPSTREAM_TAG" != "unknown" ]] && grep -q '^tag:' "$MANIFEST_FILE"; then
+  sed -i '' "s/^tag:.*/tag: ${UPSTREAM_TAG}/" "$MANIFEST_FILE"
+  echo "Updated ${MANIFEST_FILE} tag to: ${UPSTREAM_TAG}"
+fi
+
 CREATED_TAG=""
 if [[ "$TAG_BUILD" == true ]]; then
   if git diff --quiet && git diff --cached --quiet; then
