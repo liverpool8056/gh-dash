@@ -881,7 +881,13 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			cmds = append(cmds, m.onViewedRowChanged())
 		}
 
-	case execProcessFinishedMsg, tea.FocusMsg:
+	case tea.FocusMsg:
+		// Regaining terminal focus must not hit the GitHub API: it used to
+		// call FetchNextPageSectionRows, which paged in extra rows (or
+		// refetched) on every window/pane switch. Periodic and manual
+		// refreshes already keep the data up to date.
+
+	case execProcessFinishedMsg:
 		if currSection != nil {
 			cmds = append(cmds, currSection.FetchNextPageSectionRows()...)
 		}
