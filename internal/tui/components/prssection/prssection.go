@@ -3,6 +3,7 @@ package prssection
 import (
 	"fmt"
 	"slices"
+	"sort"
 	"strings"
 	"time"
 
@@ -29,8 +30,25 @@ const (
 
 type Model struct {
 	section.BaseModel
-	Prs []prrow.Data
-	cfg config.PrsSectionConfig
+	Prs                []prrow.Data
+	allPrs             []prrow.Data
+	cfg                config.PrsSectionConfig
+	showHiddenReviewed bool
+	hiddenCount        int
+	unreadCount        int
+	autoFetchPages     int
+}
+
+type VanishedPRCheckResult struct {
+	Key  string
+	PR   data.PullRequestData
+	Ok   bool
+}
+
+type VanishedPRsCheckedMsg struct {
+	SectionId int
+	FilterKey string
+	Results   []VanishedPRCheckResult
 }
 
 func NewModel(
@@ -162,62 +180,43 @@ func (m *Model) Update(msg tea.Msg) (section.Section, tea.Cmd) {
 
 		case key.Matches(msg, keys.PRKeys.WatchChecks):
 			cmd = m.watchChecks()
+
+		case key.Matches(msg, keys.PRKeys.ToggleShowHiddenPrs):
+			m.ToggleShowHiddenPrs()
+
+		case key.Matches(msg, keys.PRKeys.ToggleHidePr):
+			m.ToggleHideCurrentPR()
+
+		case key.Matches(msg, keys.PRKeys.MarkPrNotificationRead):
+			m.AcknowledgeCurrentPR(true)
 		}
 
 	case tasks.UpdatePRMsg:
-		for i, currPr := range m.Prs {
-			if currPr.Primary.Number != msg.PrNumber {
-				continue
-			}
+		m.applyUpdatePRMsg(msg)
 
-			if msg.IsClosed != nil {
-				if *msg.IsClosed {
-					currPr.Primary.State = "CLOSED"
-				} else {
-					currPr.Primary.State = "OPEN"
-				}
-			}
-			if msg.NewComment != nil {
-				currPr.Enriched.Comments.Nodes = append(
-					currPr.Enriched.Comments.Nodes, *msg.NewComment)
-			}
-			if msg.AddedAssignees != nil {
-				currPr.Primary.Assignees.Nodes = addAssignees(
-					currPr.Primary.Assignees.Nodes, msg.AddedAssignees.Nodes)
-			}
-			if msg.RemovedAssignees != nil {
-				currPr.Primary.Assignees.Nodes = removeAssignees(
-					currPr.Primary.Assignees.Nodes, msg.RemovedAssignees.Nodes)
-			}
-			if msg.Labels != nil {
-				currPr.Primary.Labels.Nodes = msg.Labels.Nodes
-			}
-			if msg.ReadyForReview != nil && *msg.ReadyForReview {
-				currPr.Primary.IsDraft = false
-			}
-			if msg.IsMerged != nil && *msg.IsMerged {
-				currPr.Primary.State = "MERGED"
-				currPr.Primary.Mergeable = ""
-			}
-			m.Prs[i] = currPr
-			m.SetIsLoading(false)
-			m.Table.SetRows(m.BuildRows())
-			break
+	case VanishedPRsCheckedMsg:
+		if msg.SectionId == m.Id {
+			m.applyVanishedPRsChecked(msg)
 		}
 
 	case SectionPullRequestsFetchedMsg:
 		if m.LastFetch.TaskId == msg.TaskId {
-			if m.PageInfo != nil {
-				m.Prs = append(m.Prs, msg.Prs...)
+			isFirstPage := m.PageInfo == nil
+			if isFirstPage {
+				m.autoFetchPages = 0
+				m.allPrs = msg.Prs
 			} else {
-				m.Prs = msg.Prs
+				m.allPrs = append(m.allPrs, msg.Prs...)
 			}
 			m.TotalCount = msg.TotalCount
 			m.PageInfo = &msg.PageInfo
 			m.SetIsLoading(false)
-			m.Table.SetRows(m.BuildRows())
+			cmd = m.ReconcileState(isFirstPage)
 			m.Table.SetLastUpdated(time.Now())
-			m.UpdateTotalItemsCount(m.TotalCount)
+			if len(m.Prs) == 0 && m.PageInfo.HasNextPage && m.autoFetchPages < 2 {
+				m.autoFetchPages++
+				cmd = tea.Batch(cmd, tea.Batch(m.FetchNextPageSectionRows()...))
+			}
 		}
 	}
 
@@ -235,14 +234,384 @@ func (m *Model) Update(msg tea.Msg) (section.Section, tea.Cmd) {
 }
 
 func (m *Model) EnrichPR(data data.EnrichedPullRequestData) {
+	for i, currPr := range m.allPrs {
+		if currPr.Primary != nil && currPr.Primary.Number == data.Number {
+			m.allPrs[i].IsEnriched = true
+			m.allPrs[i].Enriched = data
+		}
+	}
 	for i, currPr := range m.Prs {
-		if currPr.Primary.Number != data.Number {
+		if currPr.Primary != nil && currPr.Primary.Number == data.Number {
+			m.Prs[i].IsEnriched = true
+			m.Prs[i].Enriched = data
+		}
+	}
+}
+
+func (m *Model) applyUpdatePRMsg(msg tasks.UpdatePRMsg) {
+	mutatePR := func(currPr *prrow.Data) {
+		if currPr.Primary == nil {
+			return
+		}
+		if msg.IsClosed != nil {
+			if *msg.IsClosed {
+				currPr.Primary.State = "CLOSED"
+			} else {
+				currPr.Primary.State = "OPEN"
+			}
+		}
+		if msg.NewComment != nil {
+			currPr.Enriched.Comments.Nodes = append(
+				currPr.Enriched.Comments.Nodes, *msg.NewComment)
+			currPr.Primary.Comments.TotalCount++
+		}
+		if msg.AddedAssignees != nil {
+			currPr.Primary.Assignees.Nodes = addAssignees(
+				currPr.Primary.Assignees.Nodes, msg.AddedAssignees.Nodes)
+		}
+		if msg.RemovedAssignees != nil {
+			currPr.Primary.Assignees.Nodes = removeAssignees(
+				currPr.Primary.Assignees.Nodes, msg.RemovedAssignees.Nodes)
+		}
+		if msg.Labels != nil {
+			currPr.Primary.Labels.Nodes = msg.Labels.Nodes
+		}
+		if msg.ReadyForReview != nil && *msg.ReadyForReview {
+			currPr.Primary.IsDraft = false
+		}
+		if msg.IsMerged != nil && *msg.IsMerged {
+			currPr.Primary.State = "MERGED"
+			currPr.Primary.Mergeable = ""
+		}
+	}
+
+	store := data.GetPRStateStore()
+	updatedKey := ""
+	var updatedPrimary *data.PullRequestData
+
+	for i := range m.allPrs {
+		if m.allPrs[i].Primary != nil && m.allPrs[i].Primary.Number == msg.PrNumber {
+			mutatePR(&m.allPrs[i])
+			updatedKey = m.allPrs[i].Primary.Key()
+			updatedPrimary = m.allPrs[i].Primary
+			break
+		}
+	}
+
+	for i := range m.Prs {
+		if m.Prs[i].Primary != nil && m.Prs[i].Primary.Number == msg.PrNumber {
+			mutatePR(&m.Prs[i])
+			if updatedPrimary == nil {
+				updatedKey = m.Prs[i].Primary.Key()
+				updatedPrimary = m.Prs[i].Primary
+			}
+			break
+		}
+	}
+
+	if updatedPrimary != nil && m.Ctx != nil && m.Ctx.User != "" {
+		if msg.NewComment != nil {
+			store.BumpSelfComment(updatedKey)
+		}
+		if msg.IsMerged != nil && *msg.IsMerged {
+			store.MarkSelfMerged(updatedKey)
+		}
+		if msg.IsApproved != nil && *msg.IsApproved &&
+			!strings.EqualFold(updatedPrimary.Author.Login, m.Ctx.User) &&
+			m.cfg.HideReviewedEnabled() {
+			store.HideReviewedPR(*updatedPrimary, m.Ctx.User)
+			m.ReconcileState(false)
+			m.SetIsLoading(false)
+			return
+		}
+	}
+
+	m.SetIsLoading(false)
+	if len(m.allPrs) > 0 {
+		m.rebuildVisiblePrs()
+	} else {
+		m.Table.SetRows(m.BuildRows())
+	}
+}
+
+func (m *Model) filterStateKey() string {
+	return strings.TrimSpace(m.GetFilters())
+}
+
+func (m *Model) isReviewRequestedSection() bool {
+	return strings.Contains(strings.ToLower(m.GetFilters()), "review-requested:")
+}
+
+// ReconcileState evaluates notification and reviewed-PR hiding rules across loaded PRs.
+// When checkVanished is true, open authored PRs that disappeared since the last page-1 fetch
+// are checked asynchronously to surface newly merged PRs.
+func (m *Model) ReconcileState(checkVanished bool) tea.Cmd {
+	// Strip previous synthetic rows so reconciliation is idempotent.
+	basePrs := make([]prrow.Data, 0, len(m.allPrs))
+	for _, pr := range m.allPrs {
+		if pr.IsSyntheticMerged {
 			continue
 		}
-
-		m.Prs[i].IsEnriched = true
-		m.Prs[i].Enriched = data
+		basePrs = append(basePrs, pr)
 	}
+
+	if m.Ctx == nil || m.Ctx.User == "" {
+		m.allPrs = basePrs
+		m.rebuildVisiblePrs()
+		m.UpdateTotalItemsCount(m.GetTotalCount())
+		return nil
+	}
+
+	store := data.GetPRStateStore()
+	filterKey := m.filterStateKey()
+	present := make(map[string]bool, len(basePrs))
+	var openAuthored []data.PullRequestData
+
+	for i := range basePrs {
+		pr := &basePrs[i]
+		if pr.Primary == nil {
+			continue
+		}
+		present[pr.Primary.Key()] = true
+
+		if strings.EqualFold(pr.Primary.Author.Login, m.Ctx.User) {
+			if m.cfg.NotificationsEnabled() {
+				pr.Alert = store.ReconcileMyPR(*pr.Primary, m.Ctx.User)
+			} else {
+				pr.Alert = data.PRAlert{}
+			}
+			pr.IsHiddenReviewed = false
+			if pr.Primary.State == "OPEN" {
+				openAuthored = append(openAuthored, *pr.Primary)
+			}
+		} else {
+			pr.Alert = data.PRAlert{}
+			if m.cfg.HideReviewedEnabled() {
+				isHidden, reason := store.ReconcileOtherPR(*pr.Primary, m.Ctx.User, m.isReviewRequestedSection())
+				pr.IsHiddenReviewed = isHidden
+				pr.Alert.ResurfacedReason = reason
+			} else {
+				pr.IsHiddenReviewed = false
+			}
+		}
+	}
+
+	if m.cfg.NotificationsEnabled() {
+		mergedList := store.UnacknowledgedMergedPRsForFilter(filterKey)
+		sort.SliceStable(mergedList, func(i, j int) bool {
+			return mergedList[i].UpdatedAt.After(mergedList[j].UpdatedAt)
+		})
+		var synthetic []prrow.Data
+		for _, mpr := range mergedList {
+			if present[mpr.Key()] {
+				continue
+			}
+			mprCopy := mpr
+			synthetic = append(synthetic, prrow.Data{
+				Primary:           &mprCopy,
+				Alert:             data.PRAlert{Merged: true},
+				IsSyntheticMerged: true,
+			})
+		}
+		if len(synthetic) > 0 {
+			basePrs = append(synthetic, basePrs...)
+		}
+	}
+
+	m.allPrs = basePrs
+	m.rebuildVisiblePrs()
+	m.UpdateTotalItemsCount(m.GetTotalCount())
+
+	if checkVanished && m.cfg.NotificationsEnabled() {
+		vanished := store.DiffAndUpdateFilterOpen(filterKey, openAuthored)
+		if len(vanished) > 0 {
+			sectionId := m.Id
+			return func() tea.Msg {
+				results := make([]VanishedPRCheckResult, 0, len(vanished))
+				for _, v := range vanished {
+					prData, err := data.FetchPullRequestBasic(v.URL)
+					if err != nil {
+						log.Debug("Failed to check vanished PR status", "key", v.Key, "err", err)
+						continue
+					}
+					results = append(results, VanishedPRCheckResult{
+						Key: v.Key,
+						PR:  prData,
+						Ok:  true,
+					})
+				}
+				return VanishedPRsCheckedMsg{
+					SectionId: sectionId,
+					FilterKey: filterKey,
+					Results:   results,
+				}
+			}
+		}
+	}
+
+	return nil
+}
+
+func (m *Model) applyVanishedPRsChecked(msg VanishedPRsCheckedMsg) {
+	store := data.GetPRStateStore()
+	changed := false
+	for _, res := range msg.Results {
+		if !res.Ok {
+			continue
+		}
+		switch res.PR.State {
+		case "MERGED":
+			if store.RecordVanishedMergedPR(res.PR, msg.FilterKey) {
+				changed = true
+			}
+		case "CLOSED":
+			store.MarkVanishedClosedPR(res.Key)
+		}
+	}
+	if changed {
+		m.ReconcileState(false)
+	}
+}
+
+func (m *Model) rebuildVisiblePrs() {
+	currIdx := m.Table.GetCurrItem()
+	selectedKey := ""
+	if currIdx >= 0 && currIdx < len(m.Prs) && m.Prs[currIdx].Primary != nil {
+		selectedKey = m.Prs[currIdx].Primary.Key()
+	}
+
+	visible := make([]prrow.Data, 0, len(m.allPrs))
+	m.hiddenCount = 0
+	m.unreadCount = 0
+
+	for _, pr := range m.allPrs {
+		if pr.IsHiddenReviewed {
+			m.hiddenCount++
+			if !m.showHiddenReviewed {
+				continue
+			}
+		}
+		if pr.Alert.HasAlert() {
+			m.unreadCount++
+		}
+		visible = append(visible, pr)
+	}
+
+	m.Prs = visible
+
+	newIdx := 0
+	if selectedKey != "" {
+		found := false
+		for i, pr := range m.Prs {
+			if pr.Primary != nil && pr.Primary.Key() == selectedKey {
+				newIdx = i
+				found = true
+				break
+			}
+		}
+		if !found && len(m.Prs) > 0 {
+			newIdx = min(currIdx, len(m.Prs)-1)
+		}
+	} else if len(m.Prs) > 0 {
+		newIdx = min(max(0, currIdx), len(m.Prs)-1)
+	}
+
+	m.Table.SetRows(m.BuildRows())
+	if len(m.Prs) == 0 {
+		m.Table.ResetCurrItem()
+	} else {
+		m.Table.SetCurrItem(newIdx)
+		m.Table.SetRows(m.BuildRows())
+	}
+}
+
+// ToggleShowHiddenPrs flips whether hidden reviewed PRs are displayed in this section.
+func (m *Model) ToggleShowHiddenPrs() {
+	m.showHiddenReviewed = !m.showHiddenReviewed
+	m.rebuildVisiblePrs()
+	m.UpdateTotalItemsCount(m.GetTotalCount())
+}
+
+// ToggleHideCurrentPR marks the selected non-authored PR as hidden-reviewed, or unhides it when shown via H.
+func (m *Model) ToggleHideCurrentPR() bool {
+	currRow := m.GetCurrRow()
+	prData, ok := currRow.(*prrow.Data)
+	if !ok || prData == nil || prData.Primary == nil {
+		return false
+	}
+	if m.Ctx == nil || m.Ctx.User == "" || !m.cfg.HideReviewedEnabled() {
+		return false
+	}
+	if strings.EqualFold(prData.Primary.Author.Login, m.Ctx.User) {
+		return false
+	}
+
+	store := data.GetPRStateStore()
+	if prData.IsHiddenReviewed {
+		store.UnhideReviewedPR(prData.Primary.Key())
+	} else {
+		store.HideReviewedPR(*prData.Primary, m.Ctx.User)
+	}
+	m.ReconcileState(false)
+	return true
+}
+
+// AcknowledgeCurrentPR clears alerts on the selected PR. When removeSynthetic is true,
+// synthetic merged PRs injected on an is:open tab are also removed from the list.
+func (m *Model) AcknowledgeCurrentPR(removeSynthetic bool) bool {
+	currIdx := m.Table.GetCurrItem()
+	if currIdx < 0 || currIdx >= len(m.Prs) {
+		return false
+	}
+	prData := m.Prs[currIdx]
+	if prData.Primary == nil {
+		return false
+	}
+
+	store := data.GetPRStateStore()
+	key := prData.Primary.Key()
+	changed := false
+
+	if m.Ctx != nil && m.Ctx.User != "" && strings.EqualFold(prData.Primary.Author.Login, m.Ctx.User) {
+		wasAlertOrSynthetic := prData.Alert.HasAlert() || prData.IsSyntheticMerged
+		store.AcknowledgeMyPR(*prData.Primary)
+		if wasAlertOrSynthetic {
+			if removeSynthetic && prData.IsSyntheticMerged {
+				for i := range m.allPrs {
+					if m.allPrs[i].Primary != nil && m.allPrs[i].Primary.Key() == key && m.allPrs[i].IsSyntheticMerged {
+						m.allPrs = slices.Delete(m.allPrs, i, i+1)
+						break
+					}
+				}
+			} else {
+				for i := range m.allPrs {
+					if m.allPrs[i].Primary != nil && m.allPrs[i].Primary.Key() == key {
+						m.allPrs[i].Alert = data.PRAlert{}
+					}
+				}
+			}
+			changed = true
+		}
+	} else if prData.Alert.ResurfacedReason != "" {
+		store.ClearResurfacedReason(key)
+		for i := range m.allPrs {
+			if m.allPrs[i].Primary != nil && m.allPrs[i].Primary.Key() == key {
+				m.allPrs[i].Alert.ResurfacedReason = ""
+			}
+		}
+		changed = true
+	}
+
+	if changed {
+		m.rebuildVisiblePrs()
+		m.UpdateTotalItemsCount(m.GetTotalCount())
+	}
+	return changed
+}
+
+// GetNotificationCount returns the number of visible PRs with unread notifications or resurface badges.
+func (m Model) GetNotificationCount() int {
+	return m.unreadCount
 }
 
 func GetSectionColumns(
@@ -437,9 +806,13 @@ func GetSectionColumns(
 func (m Model) BuildRows() []table.Row {
 	var rows []table.Row
 	currItem := m.Table.GetCurrItem()
+	stackSource := m.allPrs
+	if len(stackSource) == 0 {
+		stackSource = m.Prs
+	}
 	// Per-repo set of head branches of open PRs, to detect stacked PRs.
 	openHeadRefs := map[string]map[string]bool{}
-	for _, pr := range m.Prs {
+	for _, pr := range stackSource {
 		if pr.Primary == nil || pr.Primary.State != "OPEN" {
 			continue
 		}
@@ -573,6 +946,10 @@ func (m *Model) FetchNextPageSectionRows() []tea.Cmd {
 
 func (m *Model) ResetRows() {
 	m.Prs = nil
+	m.allPrs = nil
+	m.hiddenCount = 0
+	m.unreadCount = 0
+	m.autoFetchPages = 0
 	m.BaseModel.ResetRows()
 }
 
@@ -644,7 +1021,25 @@ func (m Model) GetItemPluralForm() string {
 }
 
 func (m Model) GetTotalCount() int {
-	return m.TotalCount
+	if !m.showHiddenReviewed {
+		visibleTotal := m.TotalCount - m.hiddenCount
+		for _, pr := range m.allPrs {
+			if pr.IsSyntheticMerged {
+				visibleTotal++
+			}
+		}
+		if visibleTotal < len(m.Prs) {
+			return len(m.Prs)
+		}
+		return visibleTotal
+	}
+	syntheticCount := 0
+	for _, pr := range m.allPrs {
+		if pr.IsSyntheticMerged {
+			syntheticCount++
+		}
+	}
+	return m.TotalCount + syntheticCount
 }
 
 func (m Model) GetPagerContent() string {
@@ -655,16 +1050,28 @@ func (m Model) GetPagerContent() string {
 	} else {
 		timeElapsed = fmt.Sprintf("~%v ago", timeElapsed)
 	}
-	if m.TotalCount > 0 {
+	visibleTotal := m.GetTotalCount()
+	if visibleTotal > 0 || m.hiddenCount > 0 {
+		currItem := 0
+		if len(m.Table.Rows) > 0 {
+			currItem = m.Table.GetCurrItem() + 1
+		}
 		pagerContent = fmt.Sprintf(
 			"%v Updated %v • %v %v/%v (fetched %v)",
 			constants.WaitingIcon,
 			timeElapsed,
 			m.SingularForm,
-			m.Table.GetCurrItem()+1,
-			m.TotalCount,
+			currItem,
+			visibleTotal,
 			len(m.Table.Rows),
 		)
+		if m.hiddenCount > 0 {
+			if m.showHiddenReviewed {
+				pagerContent += fmt.Sprintf(" • showing %d hidden (H to hide)", m.hiddenCount)
+			} else {
+				pagerContent += fmt.Sprintf(" • %d hidden (H to show)", m.hiddenCount)
+			}
+		}
 	}
 	pager := m.Ctx.Styles.ListViewPort.PagerStyle.Render(pagerContent)
 	return pager

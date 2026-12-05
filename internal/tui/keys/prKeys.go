@@ -28,8 +28,11 @@ type PRKeyMap struct {
 	WatchChecks          key.Binding
 	ApproveWorkflows     key.Binding
 	ToggleSmartFiltering key.Binding
-	ViewIssues           key.Binding
-	FuzzyFind            key.Binding
+	ViewIssues             key.Binding
+	FuzzyFind              key.Binding
+	ToggleShowHiddenPrs    key.Binding
+	ToggleHidePr           key.Binding
+	MarkPrNotificationRead key.Binding
 }
 
 var PRKeys = PRKeyMap{
@@ -113,6 +116,18 @@ var PRKeys = PRKeyMap{
 		key.WithKeys("alt+/", "÷"),
 		key.WithHelp("opt+/", "fuzzy find PR"),
 	),
+	ToggleShowHiddenPrs: key.NewBinding(
+		key.WithKeys("H"),
+		key.WithHelp("H", "toggle hidden reviewed PRs"),
+	),
+	ToggleHidePr: key.NewBinding(
+		key.WithKeys("D"),
+		key.WithHelp("D", "hide/unhide reviewed PR"),
+	),
+	MarkPrNotificationRead: key.NewBinding(
+		key.WithKeys("n"),
+		key.WithHelp("n", "mark PR notification read"),
+	),
 }
 
 func PRFullHelp() []key.Binding {
@@ -136,6 +151,9 @@ func PRFullHelp() []key.Binding {
 		PRKeys.ToggleSmartFiltering,
 		PRKeys.ViewIssues,
 		PRKeys.FuzzyFind,
+		PRKeys.ToggleShowHiddenPrs,
+		PRKeys.ToggleHidePr,
+		PRKeys.MarkPrNotificationRead,
 	}
 }
 
@@ -204,6 +222,12 @@ func rebindPRKeys(keys []config.Keybinding) error {
 			key = &PRKeys.SummaryViewMore
 		case "fuzzyFind":
 			key = &PRKeys.FuzzyFind
+		case "toggleShowHiddenPrs":
+			key = &PRKeys.ToggleShowHiddenPrs
+		case "toggleHidePr":
+			key = &PRKeys.ToggleHidePr
+		case "markPrNotificationRead":
+			key = &PRKeys.MarkPrNotificationRead
 		default:
 			return fmt.Errorf("unknown built-in pr key: '%s'", prKey.Builtin)
 		}

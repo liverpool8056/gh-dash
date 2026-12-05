@@ -11,6 +11,7 @@ import (
 	"github.com/dlvhdr/gh-dash/v4/internal/tui/common"
 	"github.com/dlvhdr/gh-dash/v4/internal/tui/components/carousel"
 	"github.com/dlvhdr/gh-dash/v4/internal/tui/components/section"
+	"github.com/dlvhdr/gh-dash/v4/internal/tui/constants"
 	"github.com/dlvhdr/gh-dash/v4/internal/tui/context"
 	"github.com/dlvhdr/gh-dash/v4/internal/tui/keys"
 	"github.com/dlvhdr/gh-dash/v4/internal/utils"
@@ -144,6 +145,11 @@ func (m *Model) SetSections(sections []section.Section) {
 	m.UpdateTabTitles()
 }
 
+// NotificationCountProvider is optionally implemented by sections that track unread alerts.
+type NotificationCountProvider interface {
+	GetNotificationCount() int
+}
+
 func (m *Model) UpdateTabTitles() {
 	titles := make([]string, 0)
 	for i, tab := range m.sectionTabs {
@@ -151,9 +157,17 @@ func (m *Model) UpdateTabTitles() {
 		title := cfg.Title
 		if tab.section.GetIsLoading() {
 			title = fmt.Sprintf("%s %s", title, m.sectionTabs[i].spinner.View())
-		} else if m.ctx.Config.Theme.Ui.SectionsShowCount {
-			title = fmt.Sprintf("%s (%s)", title,
-				utils.ShortNumber(tab.section.GetTotalCount()))
+		} else {
+			if m.ctx.Config.Theme.Ui.SectionsShowCount {
+				title = fmt.Sprintf("%s (%s)", title,
+					utils.ShortNumber(tab.section.GetTotalCount()))
+			}
+			if provider, ok := tab.section.(NotificationCountProvider); ok {
+				if notifCount := provider.GetNotificationCount(); notifCount > 0 {
+					prefix := utils.GetStylePrefix(lipgloss.NewStyle().Foreground(m.ctx.Theme.WarningText))
+					title = fmt.Sprintf("%s %s%s%d", title, prefix, constants.DotIcon, notifCount)
+				}
+			}
 		}
 
 		titles = append(titles, title)

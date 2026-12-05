@@ -439,6 +439,11 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			switch {
 			case key.Matches(msg, keys.PRKeys.PrevSidebarTab),
 				key.Matches(msg, keys.PRKeys.NextSidebarTab):
+				if prSection, ok := currSection.(*prssection.Model); ok {
+					if prSection.AcknowledgeCurrentPR(false) {
+						m.tabs.UpdateTabTitles()
+					}
+				}
 				var scmds []tea.Cmd
 				var scmd tea.Cmd
 				m.prView, scmd = m.prView.Update(msg)
@@ -447,6 +452,11 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				return m, tea.Batch(scmds...)
 
 			case key.Matches(msg, m.keys.OpenGithub):
+				if prSection, ok := currSection.(*prssection.Model); ok {
+					if prSection.AcknowledgeCurrentPR(false) {
+						m.tabs.UpdateTabTitles()
+					}
+				}
 				cmds = append(cmds, m.openBrowser())
 
 			case key.Matches(msg, keys.PRKeys.Approve):
@@ -462,6 +472,11 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				return m, m.openSidebarForPRInput(m.prView.SetIsLabeling)
 
 			case key.Matches(msg, keys.PRKeys.Comment):
+				if prSection, ok := currSection.(*prssection.Model); ok {
+					if prSection.AcknowledgeCurrentPR(false) {
+						m.tabs.UpdateTabTitles()
+					}
+				}
 				return m, m.openSidebarForPRInput(m.prView.SetIsCommenting)
 
 			case key.Matches(msg, keys.PRKeys.Close):
@@ -512,6 +527,31 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				if prSection, ok := currSection.(*prssection.Model); ok {
 					cmd = m.prFuzzy.Open(prSection.Config.Title, prSection.Prs, prSection.CurrRow())
 					return m, cmd
+				}
+
+			case key.Matches(msg, keys.PRKeys.ToggleShowHiddenPrs):
+				if prSection, ok := currSection.(*prssection.Model); ok {
+					prSection.ToggleShowHiddenPrs()
+					m.tabs.UpdateTabTitles()
+					return m, m.onViewedRowChanged()
+				}
+
+			case key.Matches(msg, keys.PRKeys.ToggleHidePr):
+				if prSection, ok := currSection.(*prssection.Model); ok {
+					if prSection.ToggleHideCurrentPR() {
+						m.tabs.UpdateTabTitles()
+						return m, m.onViewedRowChanged()
+					}
+					return m, nil
+				}
+
+			case key.Matches(msg, keys.PRKeys.MarkPrNotificationRead):
+				if prSection, ok := currSection.(*prssection.Model); ok {
+					if prSection.AcknowledgeCurrentPR(true) {
+						m.tabs.UpdateTabTitles()
+						return m, m.onViewedRowChanged()
+					}
+					return m, nil
 				}
 			}
 		case m.ctx.View == config.IssuesView:
@@ -725,6 +765,10 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			Background(m.ctx.Theme.SelectedBackground)
 
 		m.ctx.View = m.ctx.Config.Defaults.View
+		if (m.ctx.View == config.NotificationsView && len(m.ctx.Config.NotificationsSections) == 0) ||
+			(m.ctx.View == config.IssuesView && len(m.ctx.Config.IssuesSections) == 0) {
+			m.ctx.View = config.PRsView
+		}
 		m.currSectionId = 0
 		m.sidebar.IsOpen = msg.Config.Defaults.Preview.Open
 		m.syncMainContentDimensions()
@@ -756,6 +800,32 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case userFetchedMsg:
 		m.ctx.User = msg.user
+		reconciledCurrPR := false
+		for _, s := range m.prs {
+			if prSection, ok := s.(*prssection.Model); ok && prSection.PageInfo != nil {
+				if rcmd := prSection.ReconcileState(true); rcmd != nil {
+					cmds = append(cmds, rcmd)
+				}
+				if m.ctx.View == config.PRsView && prSection.Id == m.currSectionId {
+					reconciledCurrPR = true
+				}
+			}
+		}
+		m.tabs.UpdateTabTitles()
+		if reconciledCurrPR {
+			cmds = append(cmds, m.onViewedRowChanged())
+		}
+
+	case prssection.VanishedPRsCheckedMsg:
+		if msg.SectionId >= 0 && msg.SectionId < len(m.prs) && m.prs[msg.SectionId] != nil {
+			var scmd tea.Cmd
+			m.prs[msg.SectionId], scmd = m.prs[msg.SectionId].Update(msg)
+			cmds = append(cmds, scmd)
+			m.tabs.UpdateTabTitles()
+			if m.ctx.View == config.PRsView && msg.SectionId == m.currSectionId {
+				cmds = append(cmds, m.onViewedRowChanged())
+			}
+		}
 
 	case constants.CustomKeybindingConfirmedMsg:
 		if d, ok := currRowData.(*prrow.Data); ok {
@@ -1200,7 +1270,7 @@ func (m *Model) updateSection(id int, sType string, msg tea.Msg) (cmd tea.Cmd) {
 					m.prFuzzy.SetItems(prSection.Prs)
 				}
 			}
-			cmd = m.onViewedRowChanged()
+			cmd = tea.Batch(cmd, m.onViewedRowChanged())
 		}
 	}
 
@@ -1640,8 +1710,12 @@ func (m *Model) switchSelectedView() tea.Cmd {
 		m.notificationView.ClearSubject()
 	}
 
-	// View cycle: Notifications → PRs → Issues (if any sections) (→ Repo if enabled) → Notifications
-	views := []config.ViewType{config.NotificationsView, config.PRsView}
+	// View cycle: Notifications (if any sections) → PRs → Issues (if any sections) (→ Repo if enabled)
+	var views []config.ViewType
+	if len(m.ctx.Config.NotificationsSections) > 0 {
+		views = append(views, config.NotificationsView)
+	}
+	views = append(views, config.PRsView)
 	if len(m.ctx.Config.IssuesSections) > 0 {
 		views = append(views, config.IssuesView)
 	}
@@ -1649,7 +1723,11 @@ func (m *Model) switchSelectedView() tea.Cmd {
 		views = append(views, config.RepoView)
 	}
 	currIdx := slices.Index(views, m.ctx.View)
-	m.ctx.View = views[(currIdx+1)%len(views)]
+	if currIdx < 0 {
+		m.ctx.View = views[0]
+	} else {
+		m.ctx.View = views[(currIdx+1)%len(views)]
+	}
 
 	m.syncMainContentDimensions()
 	m.setCurrSectionId(0)
