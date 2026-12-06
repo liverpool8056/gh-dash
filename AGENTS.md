@@ -22,7 +22,16 @@ Instructions for working in this repository (`gh-dash` personal fork).
 
 Run all commands from the repository root.
 
-### Test local/uncommitted changes without creating a git tag
+### Test branch changes without overwriting `gh-dash` (`--test`)
+
+Builds and installs to `~/.local/bin/gh-dash-test` (run via `ghd-test`), allowed from any branch without creating a git tag:
+
+```sh
+./build-install.sh --test
+ghd-test
+```
+
+### Test uncommitted changes on `robin-custom` without creating a git tag
 
 ```sh
 git checkout robin-custom
@@ -91,3 +100,6 @@ cp -p ~/.local/share/gh/extensions/gh-dash/gh-dash.bak-<timestamp> ~/.local/shar
 - `688556b` — `chore: add build-install.sh for compiling, backing up, signing, and tagging local builds`
 - `baed8b7` — `fix(build): update gh extension manifest.yml tag on install`
 - `82de7c5` — `feat(prs): add option+/ fuzzy search for current tab PRs`
+- `055f59d` — `docs: add AGENTS.md with robin-custom patch, build, and rollback workflow`
+- `bcb92d9` — `fix(tui): stop refetching/paging rows when terminal regains focus`
+- (this change) — `chore(build): verify full patch stack in build-install.sh`
