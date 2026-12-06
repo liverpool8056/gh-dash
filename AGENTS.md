@@ -91,3 +91,11 @@ cp -p ~/.local/share/gh/extensions/gh-dash/gh-dash.bak-<timestamp> ~/.local/shar
 - `688556b` — `chore: add build-install.sh for compiling, backing up, signing, and tagging local builds`
 - `baed8b7` — `fix(build): update gh extension manifest.yml tag on install`
 - `82de7c5` — `feat(prs): add option+/ fuzzy search for current tab PRs`
+- `055f59d` — `docs: add AGENTS.md with robin-custom patch, build, and rollback workflow`
+- `bcb92d9` — `fix(tui): stop refetching/paging rows when terminal regains focus`
+- (this change) — `chore(build): verify full patch stack in build-install.sh`
+
+### Patch registry (`patches.txt`)
+
+- `patches.txt` lists the exact commit subjects that make up the patch stack. `./build-install.sh` aborts (tag builds) or warns (`--no-tag`) if HEAD is not `robin-custom`, a registered patch is missing from `<upstream-tag>..HEAD`, or a commit in that range is not registered.
+- **When adding a new patch commit, append its exact subject to `patches.txt` in the same commit.** After a rebase, subjects stay the same, so the registry keeps working.

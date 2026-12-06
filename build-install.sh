@@ -33,6 +33,61 @@ fi
 
 UPSTREAM_TAG="$(git describe --tags --abbrev=0 --exclude '*-local.*' 2>/dev/null || echo 'unknown')"
 
+# --- Verify the build covers the whole robin-custom patch stack -------------
+verify_patch_stack() {
+  local problems=0 subject
+  local patches_file="$SCRIPT_DIR/patches.txt"
+
+  if [[ "$UPSTREAM_TAG" == "unknown" ]]; then
+    echo "Error: cannot determine upstream tag; cannot verify patch stack." >&2
+    return 1
+  fi
+  if [[ ! -f "$patches_file" ]]; then
+    echo "Error: $patches_file not found." >&2
+    return 1
+  fi
+
+  local branch
+  branch="$(git rev-parse --abbrev-ref HEAD)"
+  if [[ "$branch" != "robin-custom" ]]; then
+    echo "Error: HEAD is '$branch', not 'robin-custom'; the build would miss patch commits." >&2
+    problems=1
+  fi
+
+  local actual expected
+  actual="$(git log --reverse --format=%s "${UPSTREAM_TAG}..HEAD")"
+  expected="$(grep -vE '^[[:space:]]*(#|$)' "$patches_file")"
+
+  while IFS= read -r subject; do
+    [[ -z "$subject" ]] && continue
+    if ! grep -qxF -- "$subject" <<<"$actual"; then
+      echo "Error: registered patch missing from HEAD (${UPSTREAM_TAG}..HEAD): $subject" >&2
+      problems=1
+    fi
+  done <<<"$expected"
+
+  while IFS= read -r subject; do
+    [[ -z "$subject" ]] && continue
+    if ! grep -qxF -- "$subject" <<<"$expected"; then
+      echo "Error: commit not registered in patches.txt: $subject" >&2
+      problems=1
+    fi
+  done <<<"$actual"
+
+  if (( problems )); then
+    return 1
+  fi
+  echo "Patch stack verified: $(grep -c . <<<"$expected") patches on top of ${UPSTREAM_TAG}."
+}
+
+if ! verify_patch_stack; then
+  if [[ "$TAG_BUILD" == true ]]; then
+    echo "Aborting: fix the patch stack (or use --no-tag to test a work in progress)." >&2
+    exit 1
+  fi
+  echo "Warning: patch stack check failed; continuing because --no-tag was given." >&2
+fi
+
 max_n=0
 while IFS= read -r existing_tag; do
   [[ -z "$existing_tag" ]] && continue
