@@ -144,12 +144,51 @@ func (f roundTripFunc) RoundTrip(req *http.Request) (*http.Response, error) {
 	return f(req)
 }
 
-func TestFetchNextPageSectionRows_FetchesAllPages(t *testing.T) {
-	reqCount := 0
+func TestFetchNextPageSectionRows_FetchesSingleTablePageAndAllFuzzyItems(t *testing.T) {
+	tableReqCount := 0
+	fuzzyReqCount := 0
 	transport := roundTripFunc(func(r *http.Request) (*http.Response, error) {
-		reqCount++
+		bodyBytes, err := io.ReadAll(r.Body)
+		require.NoError(t, err)
+		bodyStr := string(bodyBytes)
+
 		var payload map[string]any
-		if reqCount == 1 {
+		if strings.Contains(bodyStr, "SearchPullRequestsForFuzzy") {
+			fuzzyReqCount++
+			if fuzzyReqCount == 1 {
+				payload = map[string]any{
+					"data": map[string]any{
+						"search": map[string]any{
+							"pageInfo": map[string]any{
+								"hasNextPage": true,
+								"startCursor": "fs1",
+								"endCursor":   "fc1",
+							},
+							"nodes": []map[string]any{
+								{"number": 101, "title": "First PR", "author": map[string]any{"login": "alice"}},
+								{"number": 202, "title": "Second PR", "author": map[string]any{"login": "bob"}},
+							},
+						},
+					},
+				}
+			} else {
+				payload = map[string]any{
+					"data": map[string]any{
+						"search": map[string]any{
+							"pageInfo": map[string]any{
+								"hasNextPage": false,
+								"startCursor": "fs2",
+								"endCursor":   "fc2",
+							},
+							"nodes": []map[string]any{
+								{"number": 303, "title": "Third PR", "author": map[string]any{"login": "carol"}},
+							},
+						},
+					},
+				}
+			}
+		} else {
+			tableReqCount++
 			payload = map[string]any{
 				"data": map[string]any{
 					"search": map[string]any{
@@ -162,22 +201,6 @@ func TestFetchNextPageSectionRows_FetchesAllPages(t *testing.T) {
 						"nodes": []map[string]any{
 							{"number": 101, "title": "First PR"},
 							{"number": 202, "title": "Second PR"},
-						},
-					},
-				},
-			}
-		} else {
-			payload = map[string]any{
-				"data": map[string]any{
-					"search": map[string]any{
-						"issueCount": 3,
-						"pageInfo": map[string]any{
-							"hasNextPage": false,
-							"startCursor": "s2",
-							"endCursor":   "c2",
-						},
-						"nodes": []map[string]any{
-							{"number": 303, "title": "Third PR"},
 						},
 					},
 				},
@@ -220,20 +243,28 @@ func TestFetchNextPageSectionRows_FetchesAllPages(t *testing.T) {
 	}
 
 	cmds := m.FetchNextPageSectionRows()
-	require.Len(t, cmds, 3)
+	require.Len(t, cmds, 4) // startCmd, fetchCmd, fetchFuzzyCmd, isLoadingCmd
 
+	// Table fetch only fetches 1 page.
 	msg := cmds[1]()
 	finished, ok := msg.(constants.TaskFinishedMsg)
 	require.True(t, ok)
 	require.NoError(t, finished.Err)
-
 	fetched, ok := finished.Msg.(SectionPullRequestsFetchedMsg)
 	require.True(t, ok)
-	require.Equal(t, 2, reqCount, "should fetch all pages until HasNextPage is false")
-	require.Equal(t, 3, fetched.TotalCount)
-	require.False(t, fetched.PageInfo.HasNextPage)
-	require.Len(t, fetched.Prs, 3)
-	require.Equal(t, 101, fetched.Prs[0].Primary.Number)
-	require.Equal(t, 202, fetched.Prs[1].Primary.Number)
-	require.Equal(t, 303, fetched.Prs[2].Primary.Number)
+	require.Equal(t, 1, tableReqCount, "table fetch should only request 1 page")
+	require.True(t, fetched.PageInfo.HasNextPage)
+	require.Len(t, fetched.Prs, 2)
+
+	// Fuzzy fetch loads all pages of minimal PR data.
+	fuzzySectionMsg, ok := cmds[2]().(section.SectionMsg)
+	require.True(t, ok)
+	fuzzyMsg, ok := fuzzySectionMsg.InternalMsg.(SectionFuzzyPullRequestsFetchedMsg)
+	require.True(t, ok)
+	require.NoError(t, fuzzyMsg.Err)
+	require.Equal(t, m.LastFuzzyFetchTaskId, fuzzyMsg.TaskId)
+	require.Equal(t, 2, fuzzyReqCount, "fuzzy fetch should request all pages until HasNextPage is false")
+	require.Len(t, fuzzyMsg.Prs, 3)
+	require.Equal(t, 303, fuzzyMsg.Prs[2].Number)
+	require.Equal(t, "carol", fuzzyMsg.Prs[2].Author.Login)
 }

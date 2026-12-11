@@ -18,3 +18,4 @@ docs(agents): require pull requests to be based on robin-custom
 feat(prs): auto-fetch remaining PR pages while fuzzy search is open
 docs(agents): require branching from robin-custom and opening a PR by default
 feat(prs): fetch all matching PR pages on initial load and refresh
+feat(prs): load lightweight PR summaries for fuzzy search on initial load
