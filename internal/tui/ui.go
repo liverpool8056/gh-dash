@@ -212,6 +212,20 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			prIdx, confirmed, fzCmd := m.prFuzzy.Update(msg)
 			if confirmed {
 				if prSection, ok := currSection.(*prssection.Model); ok {
+					prNum := m.prFuzzy.ConfirmedPRNumber()
+					if prNum > 0 {
+						if idx := prSection.IndexOfPRNumber(prNum); idx >= 0 {
+							prSection.SelectPRAt(idx)
+							return m, tea.Batch(fzCmd, m.onViewedRowChanged())
+						}
+						if prSection.PageInfo != nil && prSection.PageInfo.HasNextPage {
+							prSection.PendingJumpPRNumber = prNum
+							if !prSection.GetIsLoading() {
+								return m, tea.Batch(append([]tea.Cmd{fzCmd}, prSection.FetchNextPageWithLimit(100)...)...)
+							}
+							return m, fzCmd
+						}
+					}
 					prSection.SelectPRAt(prIdx)
 					return m, tea.Batch(fzCmd, m.onViewedRowChanged())
 				}
@@ -510,7 +524,14 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 			case key.Matches(msg, keys.PRKeys.FuzzyFind):
 				if prSection, ok := currSection.(*prssection.Model); ok {
-					cmd = m.prFuzzy.Open(prSection.Config.Title, prSection.Prs, prSection.CurrRow())
+					if len(prSection.FuzzyPrs) > 0 {
+						cmd = m.prFuzzy.OpenFuzzy(prSection.Config.Title, prSection.FuzzyPrs, prSection.CurrPRNumber())
+					} else {
+						cmd = m.prFuzzy.Open(prSection.Config.Title, prSection.Prs, prSection.CurrRow())
+						if prSection.IsFuzzyLoading || prSection.GetIsLoading() {
+							m.prFuzzy.SetLoading(true, prSection.TotalCount)
+						}
+					}
 					return m, cmd
 				}
 			}
@@ -775,6 +796,14 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				log.Error("Task finished with error", "id", task.Id, "err", msg.Err)
 				task.State = context.TaskError
 				task.Error = msg.Err
+				if msg.SectionType == prssection.SectionType && msg.SectionId >= 0 && msg.SectionId < len(m.prs) {
+					if prSection, ok := m.prs[msg.SectionId].(*prssection.Model); ok && prSection.LastFetch.TaskId == msg.TaskId {
+						prSection.SetIsLoading(false)
+						if curr := m.getCurrSection(); curr != nil && curr.GetId() == msg.SectionId && m.prFuzzy.IsOpen() {
+							m.prFuzzy.SetLoading(false, prSection.TotalCount)
+						}
+					}
+				}
 			} else {
 				task.State = context.TaskFinished
 			}
@@ -1195,12 +1224,34 @@ func (m *Model) updateSection(id int, sType string, msg tea.Msg) (cmd tea.Cmd) {
 	currSection := m.getCurrSection()
 	if currSection != nil && id == currSection.GetId() {
 		if _, ok := msg.(prssection.SectionPullRequestsFetchedMsg); ok {
-			if m.prFuzzy.IsOpen() {
-				if prSection, ok := currSection.(*prssection.Model); ok {
+			if prSection, ok := currSection.(*prssection.Model); ok {
+				if prSection.PendingJumpPRNumber > 0 {
+					if idx := prSection.IndexOfPRNumber(prSection.PendingJumpPRNumber); idx >= 0 {
+						prSection.PendingJumpPRNumber = 0
+						prSection.SelectPRAt(idx)
+					} else if prSection.PageInfo != nil && prSection.PageInfo.HasNextPage {
+						return tea.Batch(prSection.FetchNextPageWithLimit(100)...)
+					} else {
+						prSection.PendingJumpPRNumber = 0
+					}
+				}
+				if m.prFuzzy.IsOpen() && len(prSection.FuzzyPrs) == 0 {
 					m.prFuzzy.SetItems(prSection.Prs)
+					if !prSection.IsFuzzyLoading {
+						m.prFuzzy.SetLoading(false, prSection.TotalCount)
+					}
 				}
 			}
 			cmd = m.onViewedRowChanged()
+		} else if sMsg, ok := msg.(section.SectionMsg); ok {
+			if _, ok := sMsg.InternalMsg.(prssection.SectionFuzzyPullRequestsFetchedMsg); ok {
+				if m.prFuzzy.IsOpen() {
+					if prSection, ok := currSection.(*prssection.Model); ok {
+						m.prFuzzy.SetFuzzyItems(prSection.FuzzyPrs)
+						m.prFuzzy.SetLoading(false, len(prSection.FuzzyPrs))
+					}
+				}
+			}
 		}
 	}
 
