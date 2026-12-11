@@ -2,18 +2,23 @@
 set -euo pipefail
 
 TAG_BUILD=true
+TEST_BUILD=false
 for arg in "$@"; do
   case "$arg" in
     --no-tag)
       TAG_BUILD=false
       ;;
+    --test)
+      TEST_BUILD=true
+      TAG_BUILD=false
+      ;;
     -h|--help)
-      echo "Usage: $(basename "$0") [--no-tag]"
+      echo "Usage: $(basename "$0") [--test] [--no-tag]"
       exit 0
       ;;
     *)
       echo "Error: unknown argument: $arg" >&2
-      echo "Usage: $(basename "$0") [--no-tag]" >&2
+      echo "Usage: $(basename "$0") [--test] [--no-tag]" >&2
       exit 1
       ;;
   esac
@@ -22,21 +27,30 @@ done
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "$SCRIPT_DIR"
 
-EXT_BIN="${GH_DASH_EXT_BIN:-$HOME/.local/share/gh/extensions/gh-dash/gh-dash}"
-EXT_DIR="$(dirname "$EXT_BIN")"
-
-if [[ ! -d "$EXT_DIR" ]]; then
-  echo "Error: gh-dash extension directory does not exist: $EXT_DIR" >&2
-  echo "Install the upstream extension first (gh extension install dlvhdr/gh-dash)." >&2
-  exit 1
+if [[ "$TEST_BUILD" == true ]]; then
+  EXT_BIN="${GH_DASH_TEST_BIN:-$HOME/.local/bin/gh-dash-test}"
+  EXT_DIR="$(dirname "$EXT_BIN")"
+  mkdir -p "$EXT_DIR"
+else
+  EXT_BIN="${GH_DASH_EXT_BIN:-$HOME/.local/share/gh/extensions/gh-dash/gh-dash}"
+  EXT_DIR="$(dirname "$EXT_BIN")"
+  if [[ ! -d "$EXT_DIR" ]]; then
+    echo "Error: gh-dash extension directory does not exist: $EXT_DIR" >&2
+    echo "Install the upstream extension first (gh extension install dlvhdr/gh-dash)." >&2
+    exit 1
+  fi
 fi
 
 UPSTREAM_TAG="$(git describe --tags --abbrev=0 --exclude '*-local.*' 2>/dev/null || echo 'unknown')"
 
-# --- Verify tag builds are run from robin-custom --------------------------------
+# --- Verify production builds are run from robin-custom -----------------------
 verify_branch() {
   local branch
   branch="$(git rev-parse --abbrev-ref HEAD)"
+  if [[ "$TEST_BUILD" == true ]]; then
+    echo "Test build from branch: $branch"
+    return 0
+  fi
   if [[ "$branch" != "robin-custom" ]]; then
     echo "Error: HEAD is '$branch', not 'robin-custom'." >&2
     return 1
@@ -49,11 +63,8 @@ verify_branch() {
 }
 
 if ! verify_branch; then
-  if [[ "$TAG_BUILD" == true ]]; then
-    echo "Aborting: switch to robin-custom (or use --no-tag to test a branch)." >&2
-    exit 1
-  fi
-  echo "Warning: continuing on non-robin-custom branch because --no-tag was given." >&2
+  echo "Aborting: switch to robin-custom (or pass --test to build ghd-test from a branch)." >&2
+  exit 1
 fi
 
 max_n=0
@@ -69,7 +80,9 @@ LOCAL_TAG="${UPSTREAM_TAG}-local.$((max_n + 1))"
 COMMIT_SHA="$(git rev-parse --short HEAD)"
 BUILD_DATE="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 VERSION_STR="$LOCAL_TAG"
-if [[ "$TAG_BUILD" == false ]]; then
+if [[ "$TEST_BUILD" == true ]]; then
+  VERSION_STR="${UPSTREAM_TAG}-test"
+elif [[ "$TAG_BUILD" == false ]]; then
   VERSION_STR="${UPSTREAM_TAG}-local"
 fi
 
@@ -95,7 +108,7 @@ if ! strings "$TMP_BIN" | grep -F "search(type: ISSUE_ADVANCED" >/dev/null; then
 fi
 
 BACKUP_BIN=""
-if [[ -e "$EXT_BIN" ]]; then
+if [[ "$TEST_BUILD" == false && -e "$EXT_BIN" ]]; then
   BACKUP_BIN="${EXT_BIN}.bak-$(date +%Y%m%d-%H%M%S)"
   cp -p "$EXT_BIN" "$BACKUP_BIN"
   echo "Backed up existing binary to: $BACKUP_BIN"
@@ -112,7 +125,7 @@ strings "$EXT_BIN" | grep "search(type: ISSUE_ADVANCED"
 "$EXT_BIN" --version
 
 MANIFEST_FILE="${EXT_DIR}/manifest.yml"
-if [[ -f "$MANIFEST_FILE" && "$UPSTREAM_TAG" != "unknown" ]] && grep -q '^tag:' "$MANIFEST_FILE"; then
+if [[ "$TEST_BUILD" == false && -f "$MANIFEST_FILE" && "$UPSTREAM_TAG" != "unknown" ]] && grep -q '^tag:' "$MANIFEST_FILE"; then
   sed -i '' "s/^tag:.*/tag: ${UPSTREAM_TAG}/" "$MANIFEST_FILE"
   echo "Updated ${MANIFEST_FILE} tag to: ${UPSTREAM_TAG}"
 fi

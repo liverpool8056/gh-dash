@@ -22,7 +22,16 @@ Instructions for working in this repository (`gh-dash` personal fork).
 
 Run all commands from the repository root.
 
-### Test local/branch changes without creating a git tag
+### Test branch changes without overwriting `gh-dash` (`--test`)
+
+Builds and installs to `~/.local/bin/gh-dash-test` (run via `ghd-test`), allowed from any branch without creating a git tag:
+
+```sh
+./build-install.sh --test
+ghd-test
+```
+
+### Test uncommitted changes on `robin-custom` without creating a git tag
 
 ```sh
 ./build-install.sh --no-tag
