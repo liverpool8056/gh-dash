@@ -15,3 +15,4 @@ docs: add AGENTS.md with robin-custom patch, build, and rollback workflow
 fix(tui): stop refetching/paging rows when terminal regains focus
 chore(build): verify full patch stack in build-install.sh
 docs(agents): require pull requests to be based on robin-custom
+feat(prs): auto-fetch remaining PR pages while fuzzy search is open

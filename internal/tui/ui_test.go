@@ -32,6 +32,7 @@ import (
 	"github.com/dlvhdr/gh-dash/v4/internal/tui/components/section"
 	"github.com/dlvhdr/gh-dash/v4/internal/tui/components/sidebar"
 	"github.com/dlvhdr/gh-dash/v4/internal/tui/components/tabs"
+	"github.com/dlvhdr/gh-dash/v4/internal/tui/constants"
 	"github.com/dlvhdr/gh-dash/v4/internal/tui/context"
 	"github.com/dlvhdr/gh-dash/v4/internal/tui/keys"
 	"github.com/dlvhdr/gh-dash/v4/internal/tui/theme"
@@ -2343,4 +2344,109 @@ func TestPRFuzzySearch_OpenMatchJumpAndCancel(t *testing.T) {
 	m.Update(tea.KeyPressMsg{Code: tea.KeyEscape})
 	require.False(t, m.prFuzzy.IsOpen())
 	require.Equal(t, 2, m.getCurrSection().CurrRow(), "esc should leave selection unchanged")
+}
+
+func TestPRFuzzySearch_AutoFetchesRemainingPages(t *testing.T) {
+	m := newTestPRModelForFuzzy(t)
+	prSec := m.prs[0].(*prssection.Model)
+	prSec.TotalCount = 5
+	prSec.PageInfo = &data.PageInfo{
+		HasNextPage: true,
+		StartCursor: "start-1",
+		EndCursor:   "cursor-1",
+	}
+
+	// Opening fuzzy finder should immediately trigger fetching the next page.
+	_, cmd := m.Update(tea.KeyPressMsg{Code: '/', Mod: tea.ModAlt})
+	require.True(t, m.prFuzzy.IsOpen())
+	require.True(t, prSec.GetIsLoading(), "opening fuzzy finder should start fetching remaining pages")
+	require.NotNil(t, cmd)
+	firstTaskId := prSec.LastFetch.TaskId
+	m.tasks[firstTaskId] = context.Task{Id: firstTaskId, State: context.TaskStart}
+
+	// Deliver page 2 (still has next page) -> should update fuzzy items and trigger page 3.
+	pr404 := &data.PullRequestData{Number: 404, Title: "Page 2 PR", State: "OPEN"}
+	pr404.Author.Login = "dave"
+	pr404.Repository.NameWithOwner = "owner/repo"
+	m.Update(constants.TaskFinishedMsg{
+		SectionId:   prSec.Id,
+		SectionType: prssection.SectionType,
+		TaskId:      firstTaskId,
+		Msg: prssection.SectionPullRequestsFetchedMsg{
+			Prs:        []prrow.Data{{Primary: pr404}},
+			TotalCount: 5,
+			PageInfo:   data.PageInfo{HasNextPage: true, StartCursor: "start-2", EndCursor: "cursor-2"},
+			TaskId:     firstTaskId,
+		},
+	})
+	require.Len(t, prSec.Prs, 4)
+	require.True(t, prSec.GetIsLoading(), "should continue fetching while HasNextPage is true and modal is open")
+	secondTaskId := prSec.LastFetch.TaskId
+	require.NotEqual(t, firstTaskId, secondTaskId)
+	m.tasks[secondTaskId] = context.Task{Id: secondTaskId, State: context.TaskStart}
+
+	// Deliver final page (HasNextPage: false) -> should stop loading and make #505 searchable.
+	pr505 := &data.PullRequestData{Number: 505, Title: "Final page PR", State: "OPEN"}
+	pr505.Author.Login = "eve"
+	pr505.Repository.NameWithOwner = "owner/repo"
+	m.Update(constants.TaskFinishedMsg{
+		SectionId:   prSec.Id,
+		SectionType: prssection.SectionType,
+		TaskId:      secondTaskId,
+		Msg: prssection.SectionPullRequestsFetchedMsg{
+			Prs:        []prrow.Data{{Primary: pr505}},
+			TotalCount: 5,
+			PageInfo:   data.PageInfo{HasNextPage: false, EndCursor: "cursor-3"},
+			TaskId:     secondTaskId,
+		},
+	})
+	require.Len(t, prSec.Prs, 5)
+	require.False(t, prSec.GetIsLoading(), "should stop loading once HasNextPage is false")
+
+	for _, r := range "505" {
+		m.Update(tea.KeyPressMsg{Code: r, Text: string(r)})
+	}
+	m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+	require.False(t, m.prFuzzy.IsOpen())
+	require.Equal(t, 4, m.getCurrSection().CurrRow(), "should jump to #505 loaded from final page")
+}
+
+func TestPRFuzzySearch_StopsAutoFetchWhenClosed(t *testing.T) {
+	m := newTestPRModelForFuzzy(t)
+	prSec := m.prs[0].(*prssection.Model)
+	prSec.TotalCount = 5
+	prSec.PageInfo = &data.PageInfo{
+		HasNextPage: true,
+		StartCursor: "start-1",
+		EndCursor:   "cursor-1",
+	}
+
+	m.Update(tea.KeyPressMsg{Code: '/', Mod: tea.ModAlt})
+	require.True(t, m.prFuzzy.IsOpen())
+	require.True(t, prSec.GetIsLoading())
+	firstTaskId := prSec.LastFetch.TaskId
+	m.tasks[firstTaskId] = context.Task{Id: firstTaskId, State: context.TaskStart}
+
+	// User closes fuzzy finder before in-flight fetch completes.
+	m.Update(tea.KeyPressMsg{Code: tea.KeyEscape})
+	require.False(t, m.prFuzzy.IsOpen())
+
+	// In-flight page finishes with HasNextPage: true, but should NOT trigger another fetch.
+	pr404 := &data.PullRequestData{Number: 404, Title: "Page 2 PR", State: "OPEN"}
+	pr404.Author.Login = "dave"
+	pr404.Repository.NameWithOwner = "owner/repo"
+	m.Update(constants.TaskFinishedMsg{
+		SectionId:   prSec.Id,
+		SectionType: prssection.SectionType,
+		TaskId:      firstTaskId,
+		Msg: prssection.SectionPullRequestsFetchedMsg{
+			Prs:        []prrow.Data{{Primary: pr404}},
+			TotalCount: 5,
+			PageInfo:   data.PageInfo{HasNextPage: true, StartCursor: "start-2", EndCursor: "cursor-2"},
+			TaskId:     firstTaskId,
+		},
+	})
+	require.Len(t, prSec.Prs, 4)
+	require.False(t, prSec.GetIsLoading(), "should not trigger further fetches after fuzzy finder is closed")
+	require.Equal(t, firstTaskId, prSec.LastFetch.TaskId)
 }

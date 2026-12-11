@@ -45,6 +45,8 @@ type Model struct {
 	matches      []prMatch
 	selected     int
 	scrollOffset int
+	loading      bool
+	totalCount   int
 }
 
 // NewModel constructs a closed PR fuzzy-finder modal.
@@ -101,6 +103,8 @@ func (m Model) IsOpen() bool {
 func (m *Model) Open(sectionTitle string, prs []prrow.Data, currentIdx int) tea.Cmd {
 	m.sectionTitle = sectionTitle
 	m.open = true
+	m.loading = false
+	m.totalCount = len(prs)
 	m.input.SetValue("")
 	m.buildItems(prs)
 	m.refilter()
@@ -141,9 +145,17 @@ func (m *Model) SetItems(prs []prrow.Data) {
 	m.ensureSelectionVisible()
 }
 
+// SetLoading updates whether background pages are still being fetched and the total PR count.
+func (m *Model) SetLoading(loading bool, totalCount int) {
+	m.loading = loading
+	m.totalCount = totalCount
+}
+
 // Close dismisses the modal and clears temporary search state.
 func (m *Model) Close() {
 	m.open = false
+	m.loading = false
+	m.totalCount = 0
 	m.input.Blur()
 	m.input.SetValue("")
 	m.items = nil
@@ -365,8 +377,16 @@ func (m *Model) View() string {
 	if m.sectionTitle != "" {
 		titleLeft += lipgloss.NewStyle().Foreground(faintColor).Render(" · " + m.sectionTitle)
 	}
+	countLabel := fmt.Sprintf("%d/%d", len(m.matches), len(m.items))
+	if m.loading {
+		if m.totalCount > len(m.items) {
+			countLabel = fmt.Sprintf("%d/%d · loading %d…", len(m.matches), len(m.items), m.totalCount)
+		} else {
+			countLabel = fmt.Sprintf("%d/%d · loading…", len(m.matches), len(m.items))
+		}
+	}
 	countText := lipgloss.NewStyle().Foreground(faintColor).
-		Render(fmt.Sprintf("%d/%d", len(m.matches), len(m.items)))
+		Render(countLabel)
 
 	leftMax := max(1, innerWidth-lipgloss.Width(countText)-1)
 	if lipgloss.Width(titleLeft) > leftMax {
@@ -379,14 +399,22 @@ func (m *Model) View() string {
 
 	var bodyLines []string
 	if len(m.items) == 0 {
+		emptyMsg := "  No PRs loaded in this tab"
+		if m.loading {
+			emptyMsg = "  Loading PRs…"
+		}
 		bodyLines = append(bodyLines,
 			lipgloss.NewStyle().Foreground(faintColor).Width(innerWidth).
-				Render("  No PRs loaded in this tab"),
+				Render(emptyMsg),
 		)
 	} else if len(m.matches) == 0 {
+		noMatchMsg := "  No matching PRs"
+		if m.loading {
+			noMatchMsg = "  No matching PRs yet (loading more…)"
+		}
 		bodyLines = append(bodyLines,
 			lipgloss.NewStyle().Foreground(faintColor).Width(innerWidth).
-				Render("  No matching PRs"),
+				Render(noMatchMsg),
 		)
 	} else {
 		end := min(len(m.matches), m.scrollOffset+m.maxVisible())

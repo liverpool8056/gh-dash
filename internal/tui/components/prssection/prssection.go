@@ -500,7 +500,22 @@ func (m *Model) SelectPRAt(idx int) {
 	m.Table.SetCurrItem(idx)
 }
 
+// HasMorePages reports whether additional pages of PRs are available to fetch.
+func (m *Model) HasMorePages() bool {
+	return m != nil && m.PageInfo != nil && m.PageInfo.HasNextPage
+}
+
 func (m *Model) FetchNextPageSectionRows() []tea.Cmd {
+	return m.fetchNextPageSectionRows(0)
+}
+
+// FetchNextPageWithLimit fetches the next page using limitOverride when > 0,
+// falling back to the section/default PrsLimit otherwise.
+func (m *Model) FetchNextPageWithLimit(limitOverride int) []tea.Cmd {
+	return m.fetchNextPageSectionRows(limitOverride)
+}
+
+func (m *Model) fetchNextPageSectionRows(limitOverride int) []tea.Cmd {
 	if m == nil {
 		return nil
 	}
@@ -537,8 +552,12 @@ func (m *Model) FetchNextPageSectionRows() []tea.Cmd {
 		if limit == nil {
 			limit = &m.Ctx.Config.Defaults.PrsLimit
 		}
+		effectiveLimit := *limit
+		if limitOverride > 0 {
+			effectiveLimit = limitOverride
+		}
 
-		res, err := data.FetchPullRequests(m.GetFilters(), *limit, m.PageInfo)
+		res, err := data.FetchPullRequests(m.GetFilters(), effectiveLimit, m.PageInfo)
 		if err != nil {
 			return constants.TaskFinishedMsg{
 				SectionId:   m.Id,
