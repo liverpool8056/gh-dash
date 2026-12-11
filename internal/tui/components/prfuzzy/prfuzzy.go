@@ -13,6 +13,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 	"github.com/sahilm/fuzzy"
 
+	"github.com/dlvhdr/gh-dash/v4/internal/data"
 	"github.com/dlvhdr/gh-dash/v4/internal/tui/components/prrow"
 	"github.com/dlvhdr/gh-dash/v4/internal/tui/constants"
 	"github.com/dlvhdr/gh-dash/v4/internal/tui/context"
@@ -45,6 +46,9 @@ type Model struct {
 	matches      []prMatch
 	selected     int
 	scrollOffset int
+	loading           bool
+	totalCount        int
+	confirmedPRNumber int
 }
 
 // NewModel constructs a closed PR fuzzy-finder modal.
@@ -101,6 +105,9 @@ func (m Model) IsOpen() bool {
 func (m *Model) Open(sectionTitle string, prs []prrow.Data, currentIdx int) tea.Cmd {
 	m.sectionTitle = sectionTitle
 	m.open = true
+	m.loading = false
+	m.confirmedPRNumber = 0
+	m.totalCount = len(prs)
 	m.input.SetValue("")
 	m.buildItems(prs)
 	m.refilter()
@@ -115,6 +122,60 @@ func (m *Model) Open(sectionTitle string, prs []prrow.Data, currentIdx int) tea.
 
 	cmd := m.input.Focus()
 	return tea.Batch(cmd, textinput.Blink)
+}
+
+// OpenFuzzy populates the modal with lightweight fuzzy PR summaries and focuses the input.
+func (m *Model) OpenFuzzy(sectionTitle string, prs []data.FuzzyPullRequestData, currentPRNumber int) tea.Cmd {
+	m.sectionTitle = sectionTitle
+	m.open = true
+	m.loading = false
+	m.confirmedPRNumber = 0
+	m.totalCount = len(prs)
+	m.input.SetValue("")
+	m.buildFuzzyItems(prs)
+	m.refilter()
+
+	if currentPRNumber > 0 {
+		for i, match := range m.matches {
+			if m.items[match.itemIndex].number == currentPRNumber {
+				m.selected = i
+				break
+			}
+		}
+	}
+	m.ensureSelectionVisible()
+
+	cmd := m.input.Focus()
+	return tea.Batch(cmd, textinput.Blink)
+}
+
+// SetFuzzyItems refreshes the lightweight fuzzy PR items while keeping the current query.
+func (m *Model) SetFuzzyItems(prs []data.FuzzyPullRequestData) {
+	if !m.open {
+		return
+	}
+	prevPRNum := 0
+	if len(m.matches) > 0 && m.selected >= 0 && m.selected < len(m.matches) {
+		prevPRNum = m.items[m.matches[m.selected].itemIndex].number
+	}
+
+	m.buildFuzzyItems(prs)
+	m.refilter()
+
+	if prevPRNum > 0 {
+		for i, match := range m.matches {
+			if m.items[match.itemIndex].number == prevPRNum {
+				m.selected = i
+				break
+			}
+		}
+	}
+	m.ensureSelectionVisible()
+}
+
+// ConfirmedPRNumber returns the PR number of the last confirmed selection.
+func (m Model) ConfirmedPRNumber() int {
+	return m.confirmedPRNumber
 }
 
 // SetItems refreshes the PR items while keeping the current search query.
@@ -141,9 +202,17 @@ func (m *Model) SetItems(prs []prrow.Data) {
 	m.ensureSelectionVisible()
 }
 
+// SetLoading updates whether background pages are still being fetched and the total PR count.
+func (m *Model) SetLoading(loading bool, totalCount int) {
+	m.loading = loading
+	m.totalCount = totalCount
+}
+
 // Close dismisses the modal and clears temporary search state.
 func (m *Model) Close() {
 	m.open = false
+	m.loading = false
+	m.totalCount = 0
 	m.input.Blur()
 	m.input.SetValue("")
 	m.items = nil
@@ -158,20 +227,31 @@ func (m *Model) buildItems(prs []prrow.Data) {
 		if pr.Primary == nil {
 			continue
 		}
-		title := strings.NewReplacer("\r\n", " ", "\n", " ", "\r", " ", "\t", " ").Replace(pr.Primary.Title)
-		numPart := fmt.Sprintf("#%d", pr.Primary.Number)
-		authorPart := fmt.Sprintf("@%s", pr.Primary.Author.Login)
-		searchText := fmt.Sprintf("%s %s %s", numPart, authorPart, title)
-		m.items = append(m.items, prItem{
-			prIndex:     idx,
-			number:      pr.Primary.Number,
-			author:      pr.Primary.Author.Login,
-			title:       title,
-			searchText:  searchText,
-			numberEnd:   len(numPart),
-			authorStart: len(numPart) + 1,
-			authorEnd:   len(numPart) + 1 + len(authorPart),
-		})
+		m.items = append(m.items, makePRItem(idx, pr.Primary.Number, pr.Primary.Author.Login, pr.Primary.Title))
+	}
+}
+
+func (m *Model) buildFuzzyItems(prs []data.FuzzyPullRequestData) {
+	m.items = make([]prItem, 0, len(prs))
+	for idx, pr := range prs {
+		m.items = append(m.items, makePRItem(idx, pr.Number, pr.Author.Login, pr.Title))
+	}
+}
+
+func makePRItem(idx, number int, author, rawTitle string) prItem {
+	title := strings.NewReplacer("\r\n", " ", "\n", " ", "\r", " ", "\t", " ").Replace(rawTitle)
+	numPart := fmt.Sprintf("#%d", number)
+	authorPart := fmt.Sprintf("@%s", author)
+	searchText := fmt.Sprintf("%s %s %s", numPart, authorPart, title)
+	return prItem{
+		prIndex:     idx,
+		number:      number,
+		author:      author,
+		title:       title,
+		searchText:  searchText,
+		numberEnd:   len(numPart),
+		authorStart: len(numPart) + 1,
+		authorEnd:   len(numPart) + 1 + len(authorPart),
 	}
 }
 
@@ -283,8 +363,11 @@ func (m *Model) Update(msg tea.Msg) (selectedPRIndex int, confirmed bool, cmd te
 
 		case "enter":
 			if len(m.matches) > 0 && m.selected >= 0 && m.selected < len(m.matches) {
-				prIdx := m.items[m.matches[m.selected].itemIndex].prIndex
+				item := m.items[m.matches[m.selected].itemIndex]
+				prIdx := item.prIndex
+				prNum := item.number
 				m.Close()
+				m.confirmedPRNumber = prNum
 				return prIdx, true, nil
 			}
 			m.Close()
@@ -365,8 +448,16 @@ func (m *Model) View() string {
 	if m.sectionTitle != "" {
 		titleLeft += lipgloss.NewStyle().Foreground(faintColor).Render(" · " + m.sectionTitle)
 	}
+	countLabel := fmt.Sprintf("%d/%d", len(m.matches), len(m.items))
+	if m.loading {
+		if m.totalCount > len(m.items) {
+			countLabel = fmt.Sprintf("%d/%d · loading %d…", len(m.matches), len(m.items), m.totalCount)
+		} else {
+			countLabel = fmt.Sprintf("%d/%d · loading…", len(m.matches), len(m.items))
+		}
+	}
 	countText := lipgloss.NewStyle().Foreground(faintColor).
-		Render(fmt.Sprintf("%d/%d", len(m.matches), len(m.items)))
+		Render(countLabel)
 
 	leftMax := max(1, innerWidth-lipgloss.Width(countText)-1)
 	if lipgloss.Width(titleLeft) > leftMax {
@@ -379,14 +470,22 @@ func (m *Model) View() string {
 
 	var bodyLines []string
 	if len(m.items) == 0 {
+		emptyMsg := "  No PRs loaded in this tab"
+		if m.loading {
+			emptyMsg = "  Loading PRs…"
+		}
 		bodyLines = append(bodyLines,
 			lipgloss.NewStyle().Foreground(faintColor).Width(innerWidth).
-				Render("  No PRs loaded in this tab"),
+				Render(emptyMsg),
 		)
 	} else if len(m.matches) == 0 {
+		noMatchMsg := "  No matching PRs"
+		if m.loading {
+			noMatchMsg = "  No matching PRs yet (loading more…)"
+		}
 		bodyLines = append(bodyLines,
 			lipgloss.NewStyle().Foreground(faintColor).Width(innerWidth).
-				Render("  No matching PRs"),
+				Render(noMatchMsg),
 		)
 	} else {
 		end := min(len(m.matches), m.scrollOffset+m.maxVisible())

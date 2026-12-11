@@ -508,6 +508,15 @@ type PullRequestsResponse struct {
 	PageInfo   PageInfo
 }
 
+// FuzzyPullRequestData holds the minimal PR fields needed for fuzzy search.
+type FuzzyPullRequestData struct {
+	Number int
+	Title  string
+	Author struct {
+		Login string
+	}
+}
+
 var (
 	client       *gh.GraphQLClient
 	cachedClient *gh.GraphQLClient
@@ -593,6 +602,73 @@ func FetchPullRequests(query string, limit int, pageInfo *PageInfo) (PullRequest
 		TotalCount: queryResult.Search.IssueCount,
 		PageInfo:   queryResult.Search.PageInfo,
 	}, nil
+}
+
+const fuzzyPRSearchPageSize = 100
+
+// FetchPullRequestsForFuzzy fetches minimal PR metadata (number, title, author)
+// across all search pages for client-side fuzzy searching.
+func FetchPullRequestsForFuzzy(query string) ([]FuzzyPullRequestData, error) {
+	var err error
+	if client == nil {
+		if config.IsFeatureEnabled(config.FF_MOCK_DATA) {
+			http.DefaultTransport.(*http.Transport).TLSClientConfig = &tls.Config{
+				InsecureSkipVerify: true,
+			}
+			client, err = gh.NewGraphQLClient(
+				gh.ClientOptions{Host: "localhost:3000", AuthToken: "fake-token"},
+			)
+		} else {
+			opts := gh.ClientOptions{}
+			if os.Getenv("LOG_LEVEL") == "debug" {
+				logger := NewHTTPLogger(0)
+				opts.Log = &logger
+				opts.LogVerboseHTTP = true
+				opts.LogColorize = true
+			}
+			client, err = gh.NewGraphQLClient(opts)
+		}
+	}
+	if err != nil {
+		return nil, err
+	}
+
+	var all []FuzzyPullRequestData
+	var endCursor *string
+	searchQuery := makePullRequestsQuery(query)
+
+	for {
+		var queryResult struct {
+			Search struct {
+				Nodes []struct {
+					PullRequest FuzzyPullRequestData `graphql:"... on PullRequest"`
+				}
+				PageInfo PageInfo
+			} `graphql:"search(type: ISSUE_ADVANCED, first: $limit, after: $endCursor, query: $query)"`
+		}
+		variables := map[string]any{
+			"query":     graphql.String(searchQuery),
+			"limit":     graphql.Int(fuzzyPRSearchPageSize),
+			"endCursor": (*graphql.String)(endCursor),
+		}
+		if err := client.Query("SearchPullRequestsForFuzzy", &queryResult, variables); err != nil {
+			return nil, err
+		}
+
+		for _, node := range queryResult.Search.Nodes {
+			if node.PullRequest.Number != 0 {
+				all = append(all, node.PullRequest)
+			}
+		}
+
+		if !queryResult.Search.PageInfo.HasNextPage || len(queryResult.Search.Nodes) == 0 {
+			break
+		}
+		cursor := queryResult.Search.PageInfo.EndCursor
+		endCursor = &cursor
+	}
+
+	return all, nil
 }
 
 func FetchPullRequest(prUrl string) (EnrichedPullRequestData, error) {

@@ -32,6 +32,7 @@ import (
 	"github.com/dlvhdr/gh-dash/v4/internal/tui/components/section"
 	"github.com/dlvhdr/gh-dash/v4/internal/tui/components/sidebar"
 	"github.com/dlvhdr/gh-dash/v4/internal/tui/components/tabs"
+	"github.com/dlvhdr/gh-dash/v4/internal/tui/constants"
 	"github.com/dlvhdr/gh-dash/v4/internal/tui/context"
 	"github.com/dlvhdr/gh-dash/v4/internal/tui/keys"
 	"github.com/dlvhdr/gh-dash/v4/internal/tui/theme"
@@ -2343,4 +2344,93 @@ func TestPRFuzzySearch_OpenMatchJumpAndCancel(t *testing.T) {
 	m.Update(tea.KeyPressMsg{Code: tea.KeyEscape})
 	require.False(t, m.prFuzzy.IsOpen())
 	require.Equal(t, 2, m.getCurrSection().CurrRow(), "esc should leave selection unchanged")
+}
+
+func TestPRFuzzySearch_UpdatesWhileInitialFetchInFlight(t *testing.T) {
+	m := newTestPRModelForFuzzy(t)
+	prSec := m.prs[0].(*prssection.Model)
+	prSec.Prs = nil
+	prSec.TotalCount = 0
+	prSec.SetIsLoading(true)
+	taskId := "fetching_prs_0_initial"
+	prSec.LastFetch.TaskId = taskId
+	m.tasks[taskId] = context.Task{Id: taskId, State: context.TaskStart}
+
+	// Opening fuzzy finder while initial load/refresh is in flight should show loading.
+	m.Update(tea.KeyPressMsg{Code: '/', Mod: tea.ModAlt})
+	require.True(t, m.prFuzzy.IsOpen())
+	require.Contains(t, m.prFuzzy.View(), "Loading PRs")
+
+	// When the eager fetch completes with all pages, fuzzy finder updates with all PRs.
+	pr404 := &data.PullRequestData{Number: 404, Title: "Loaded PR", State: "OPEN"}
+	pr404.Author.Login = "dave"
+	pr404.Repository.NameWithOwner = "owner/repo"
+	m.Update(constants.TaskFinishedMsg{
+		SectionId:   prSec.Id,
+		SectionType: prssection.SectionType,
+		TaskId:      taskId,
+		Msg: prssection.SectionPullRequestsFetchedMsg{
+			Prs:        []prrow.Data{{Primary: pr404}},
+			TotalCount: 1,
+			PageInfo:   data.PageInfo{HasNextPage: false, EndCursor: "cursor-1"},
+			TaskId:     taskId,
+		},
+	})
+	require.False(t, prSec.GetIsLoading())
+	require.Len(t, prSec.Prs, 1)
+
+	for _, r := range "404" {
+		m.Update(tea.KeyPressMsg{Code: r, Text: string(r)})
+	}
+	m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+	require.False(t, m.prFuzzy.IsOpen())
+	require.Equal(t, 0, m.getCurrSection().CurrRow())
+}
+
+func TestPRFuzzySearch_JumpsToUnloadedPR(t *testing.T) {
+	m := newTestPRModelForFuzzy(t)
+	prSec := m.prs[0].(*prssection.Model)
+	prSec.TotalCount = 4
+	prSec.PageInfo = &data.PageInfo{
+		HasNextPage: true,
+		StartCursor: "s1",
+		EndCursor:   "c1",
+	}
+	fuzzy505 := data.FuzzyPullRequestData{Number: 505, Title: "Unloaded page PR"}
+	fuzzy505.Author.Login = "eve"
+	prSec.FuzzyPrs = []data.FuzzyPullRequestData{
+		{Number: 101, Title: "Initial setup"},
+		{Number: 202, Title: "Fix flaky auth check"},
+		{Number: 303, Title: "Improve cache hit ratio"},
+		fuzzy505,
+	}
+
+	m.Update(tea.KeyPressMsg{Code: '/', Mod: tea.ModAlt})
+	require.True(t, m.prFuzzy.IsOpen())
+	for _, r := range "505" {
+		m.Update(tea.KeyPressMsg{Code: r, Text: string(r)})
+	}
+	m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+	require.False(t, m.prFuzzy.IsOpen())
+	require.Equal(t, 505, prSec.PendingJumpPRNumber)
+	require.True(t, prSec.GetIsLoading(), "should fetch next table page to locate #505")
+
+	jumpTaskId := prSec.LastFetch.TaskId
+	m.tasks[jumpTaskId] = context.Task{Id: jumpTaskId, State: context.TaskStart}
+	pr505 := &data.PullRequestData{Number: 505, Title: "Unloaded page PR", State: "OPEN"}
+	pr505.Author.Login = "eve"
+	pr505.Repository.NameWithOwner = "owner/repo"
+	m.Update(constants.TaskFinishedMsg{
+		SectionId:   prSec.Id,
+		SectionType: prssection.SectionType,
+		TaskId:      jumpTaskId,
+		Msg: prssection.SectionPullRequestsFetchedMsg{
+			Prs:        []prrow.Data{{Primary: pr505}},
+			TotalCount: 4,
+			PageInfo:   data.PageInfo{HasNextPage: false, EndCursor: "c2"},
+			TaskId:     jumpTaskId,
+		},
+	})
+	require.Zero(t, prSec.PendingJumpPRNumber)
+	require.Equal(t, 3, m.getCurrSection().CurrRow(), "should jump to #505 once page arrives")
 }

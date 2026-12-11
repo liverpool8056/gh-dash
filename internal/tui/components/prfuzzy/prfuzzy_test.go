@@ -187,3 +187,35 @@ func TestEmptyAndNilPrimaryPRs(t *testing.T) {
 		t.Errorf("expected Enter on empty list to close without confirming")
 	}
 }
+
+func TestLoadingIndicatorAndSetItems(t *testing.T) {
+	m := NewModel(testContext(100, 30))
+
+	// Empty list while loading
+	m.Open("Open PRs", nil, 0)
+	m.SetLoading(true, 10)
+	plain := ansi.Strip(m.View())
+	if !strings.Contains(plain, "Loading PRs") || !strings.Contains(plain, "loading 10") {
+		t.Errorf("expected loading indicator for empty items, got:\n%s", plain)
+	}
+
+	// Partial items loaded, query matches nothing yet while still loading
+	m.SetItems(samplePRs())
+	typeText(&m, "999")
+	plain = ansi.Strip(m.View())
+	if !strings.Contains(plain, "No matching PRs yet (loading more") {
+		t.Errorf("expected loading-more no-match message, got:\n%s", plain)
+	}
+
+	// New page arrives containing #999 and finishes loading
+	more := append(samplePRs(), makePR(999, "eve", "Late page PR"))
+	m.SetItems(more)
+	m.SetLoading(false, len(more))
+	if len(m.matches) != 1 || m.items[m.matches[0].itemIndex].number != 999 {
+		t.Fatalf("expected #999 to match after SetItems, got %+v", m.matches)
+	}
+	plain = ansi.Strip(m.View())
+	if strings.Contains(plain, "loading") {
+		t.Errorf("expected loading indicator cleared, got:\n%s", plain)
+	}
+}

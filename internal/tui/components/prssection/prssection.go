@@ -29,8 +29,12 @@ const (
 
 type Model struct {
 	section.BaseModel
-	Prs []prrow.Data
-	cfg config.PrsSectionConfig
+	Prs                  []prrow.Data
+	FuzzyPrs             []data.FuzzyPullRequestData
+	IsFuzzyLoading       bool
+	LastFuzzyFetchTaskId string
+	PendingJumpPRNumber  int
+	cfg                  config.PrsSectionConfig
 }
 
 func NewModel(
@@ -218,6 +222,20 @@ func (m *Model) Update(msg tea.Msg) (section.Section, tea.Cmd) {
 			m.Table.SetRows(m.BuildRows())
 			m.Table.SetLastUpdated(time.Now())
 			m.UpdateTotalItemsCount(m.TotalCount)
+		}
+
+	case SectionFuzzyPullRequestsFetchedMsg:
+		if m.LastFuzzyFetchTaskId == msg.TaskId {
+			m.FuzzyPrs = msg.Prs
+			m.IsFuzzyLoading = false
+		}
+
+	case section.SectionMsg:
+		if fuzzyMsg, ok := msg.InternalMsg.(SectionFuzzyPullRequestsFetchedMsg); ok {
+			if m.LastFuzzyFetchTaskId == fuzzyMsg.TaskId {
+				m.FuzzyPrs = fuzzyMsg.Prs
+				m.IsFuzzyLoading = false
+			}
 		}
 	}
 
@@ -482,6 +500,12 @@ type SectionPullRequestsFetchedMsg struct {
 	TaskId     string
 }
 
+type SectionFuzzyPullRequestsFetchedMsg struct {
+	Prs    []data.FuzzyPullRequestData
+	TaskId string
+	Err    error
+}
+
 func (m *Model) GetCurrRow() data.RowData {
 	idx := m.Table.GetCurrItem()
 	if idx < 0 || idx >= len(m.Prs) {
@@ -500,7 +524,35 @@ func (m *Model) SelectPRAt(idx int) {
 	m.Table.SetCurrItem(idx)
 }
 
+// IndexOfPRNumber returns the slice index of the PR with prNumber in m.Prs, or -1.
+func (m *Model) IndexOfPRNumber(prNumber int) int {
+	for i, pr := range m.Prs {
+		if pr.Primary != nil && pr.Primary.Number == prNumber {
+			return i
+		}
+	}
+	return -1
+}
+
+// CurrPRNumber returns the PR number of the currently selected row, or 0 if none.
+func (m *Model) CurrPRNumber() int {
+	idx := m.Table.GetCurrItem()
+	if idx < 0 || idx >= len(m.Prs) || m.Prs[idx].Primary == nil {
+		return 0
+	}
+	return m.Prs[idx].Primary.Number
+}
+
 func (m *Model) FetchNextPageSectionRows() []tea.Cmd {
+	return m.fetchNextPageSectionRows(0)
+}
+
+// FetchNextPageWithLimit fetches the next table page using limitOverride when > 0.
+func (m *Model) FetchNextPageWithLimit(limitOverride int) []tea.Cmd {
+	return m.fetchNextPageSectionRows(limitOverride)
+}
+
+func (m *Model) fetchNextPageSectionRows(limitOverride int) []tea.Cmd {
 	if m == nil {
 		return nil
 	}
@@ -532,13 +584,19 @@ func (m *Model) FetchNextPageSectionRows() []tea.Cmd {
 	startCmd := m.Ctx.StartTask(task)
 	cmds = append(cmds, startCmd)
 
-	fetchCmd := func() tea.Msg {
-		limit := m.Config.Limit
-		if limit == nil {
-			limit = &m.Ctx.Config.Defaults.PrsLimit
-		}
+	filters := m.GetFilters()
+	initialPageInfo := m.PageInfo
+	limit := m.Config.Limit
+	if limit == nil {
+		limit = &m.Ctx.Config.Defaults.PrsLimit
+	}
+	effectiveLimit := *limit
+	if limitOverride > 0 {
+		effectiveLimit = limitOverride
+	}
 
-		res, err := data.FetchPullRequests(m.GetFilters(), *limit, m.PageInfo)
+	fetchCmd := func() tea.Msg {
+		res, err := data.FetchPullRequests(filters, effectiveLimit, initialPageInfo)
 		if err != nil {
 			return constants.TaskFinishedMsg{
 				SectionId:   m.Id,
@@ -548,7 +606,7 @@ func (m *Model) FetchNextPageSectionRows() []tea.Cmd {
 			}
 		}
 
-		prs := make([]prrow.Data, 0)
+		prs := make([]prrow.Data, 0, len(res.Prs))
 		for _, pr := range res.Prs {
 			prs = append(prs, prrow.Data{Primary: &pr})
 		}
@@ -566,6 +624,27 @@ func (m *Model) FetchNextPageSectionRows() []tea.Cmd {
 	}
 	cmds = append(cmds, fetchCmd)
 
+	if initialPageInfo == nil {
+		fuzzyTaskId := fmt.Sprintf("fetching_fuzzy_prs_%d_%s", m.Id, startCursor)
+		m.LastFuzzyFetchTaskId = fuzzyTaskId
+		m.IsFuzzyLoading = true
+		m.FuzzyPrs = nil
+		sectionId := m.Id
+		sectionType := m.Type
+		cmds = append(cmds, func() tea.Msg {
+			fuzzyPrs, err := data.FetchPullRequestsForFuzzy(filters)
+			return section.SectionMsg{
+				Id:   sectionId,
+				Type: sectionType,
+				InternalMsg: SectionFuzzyPullRequestsFetchedMsg{
+					Prs:    fuzzyPrs,
+					TaskId: fuzzyTaskId,
+					Err:    err,
+				},
+			}
+		})
+	}
+
 	cmds = append(cmds, m.SetIsLoading(true))
 
 	return cmds
@@ -573,6 +652,9 @@ func (m *Model) FetchNextPageSectionRows() []tea.Cmd {
 
 func (m *Model) ResetRows() {
 	m.Prs = nil
+	m.FuzzyPrs = nil
+	m.IsFuzzyLoading = false
+	m.PendingJumpPRNumber = 0
 	m.BaseModel.ResetRows()
 }
 
