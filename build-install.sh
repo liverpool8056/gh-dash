@@ -55,7 +55,7 @@ verify_patch_stack() {
   fi
 
   local actual expected
-  actual="$(git log --reverse --format=%s "${UPSTREAM_TAG}..HEAD")"
+  actual="$(git log --no-merges --reverse --format=%s "${UPSTREAM_TAG}..HEAD")"
   expected="$(grep -vE '^[[:space:]]*(#|$)' "$patches_file")"
 
   while IFS= read -r subject; do
