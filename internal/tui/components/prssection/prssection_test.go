@@ -1,15 +1,22 @@
 package prssection
 
 import (
+	"encoding/json"
+	"io"
+	"net/http"
+	"strings"
 	"testing"
 
 	tea "charm.land/bubbletea/v2"
+	gh "github.com/cli/go-gh/v2/pkg/api"
 	"github.com/stretchr/testify/require"
 
+	"github.com/dlvhdr/gh-dash/v4/internal/config"
 	"github.com/dlvhdr/gh-dash/v4/internal/data"
 	"github.com/dlvhdr/gh-dash/v4/internal/tui/components/prompt"
 	"github.com/dlvhdr/gh-dash/v4/internal/tui/components/prrow"
 	"github.com/dlvhdr/gh-dash/v4/internal/tui/components/section"
+	"github.com/dlvhdr/gh-dash/v4/internal/tui/constants"
 	"github.com/dlvhdr/gh-dash/v4/internal/tui/context"
 )
 
@@ -129,4 +136,135 @@ func TestConfirmation_AllActions(t *testing.T) {
 				"explicit y should confirm for action %q", action)
 		})
 	}
+}
+
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(req *http.Request) (*http.Response, error) {
+	return f(req)
+}
+
+func TestFetchNextPageSectionRows_FetchesSingleTablePageAndAllFuzzyItems(t *testing.T) {
+	tableReqCount := 0
+	fuzzyReqCount := 0
+	transport := roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		bodyBytes, err := io.ReadAll(r.Body)
+		require.NoError(t, err)
+		bodyStr := string(bodyBytes)
+
+		var payload map[string]any
+		if strings.Contains(bodyStr, "SearchPullRequestsForFuzzy") {
+			fuzzyReqCount++
+			if fuzzyReqCount == 1 {
+				payload = map[string]any{
+					"data": map[string]any{
+						"search": map[string]any{
+							"pageInfo": map[string]any{
+								"hasNextPage": true,
+								"startCursor": "fs1",
+								"endCursor":   "fc1",
+							},
+							"nodes": []map[string]any{
+								{"number": 101, "title": "First PR", "author": map[string]any{"login": "alice"}},
+								{"number": 202, "title": "Second PR", "author": map[string]any{"login": "bob"}},
+							},
+						},
+					},
+				}
+			} else {
+				payload = map[string]any{
+					"data": map[string]any{
+						"search": map[string]any{
+							"pageInfo": map[string]any{
+								"hasNextPage": false,
+								"startCursor": "fs2",
+								"endCursor":   "fc2",
+							},
+							"nodes": []map[string]any{
+								{"number": 303, "title": "Third PR", "author": map[string]any{"login": "carol"}},
+							},
+						},
+					},
+				}
+			}
+		} else {
+			tableReqCount++
+			payload = map[string]any{
+				"data": map[string]any{
+					"search": map[string]any{
+						"issueCount": 3,
+						"pageInfo": map[string]any{
+							"hasNextPage": true,
+							"startCursor": "s1",
+							"endCursor":   "c1",
+						},
+						"nodes": []map[string]any{
+							{"number": 101, "title": "First PR"},
+							{"number": 202, "title": "Second PR"},
+						},
+					},
+				},
+			}
+		}
+		b, err := json.Marshal(payload)
+		require.NoError(t, err)
+		return &http.Response{
+			StatusCode: http.StatusOK,
+			Header:     http.Header{"Content-Type": []string{"application/json"}},
+			Body:       io.NopCloser(strings.NewReader(string(b))),
+		}, nil
+	})
+
+	client, err := gh.NewGraphQLClient(gh.ClientOptions{
+		Host:      "api.github.com",
+		AuthToken: "fake-token",
+		Transport: transport,
+	})
+	require.NoError(t, err)
+	data.SetClient(client)
+	defer data.SetClient(nil)
+
+	cfg := config.Config{
+		Defaults: config.Defaults{PrsLimit: 20},
+	}
+	ctx := &context.ProgramContext{
+		Config: &cfg,
+		StartTask: func(task context.Task) tea.Cmd {
+			return nil
+		},
+	}
+	m := Model{
+		BaseModel: section.BaseModel{
+			Id:     0,
+			Type:   SectionType,
+			Ctx:    ctx,
+			Config: config.SectionConfig{Title: "All PRs", Filters: "is:open"},
+		},
+	}
+
+	cmds := m.FetchNextPageSectionRows()
+	require.Len(t, cmds, 4) // startCmd, fetchCmd, fetchFuzzyCmd, isLoadingCmd
+
+	// Table fetch only fetches 1 page.
+	msg := cmds[1]()
+	finished, ok := msg.(constants.TaskFinishedMsg)
+	require.True(t, ok)
+	require.NoError(t, finished.Err)
+	fetched, ok := finished.Msg.(SectionPullRequestsFetchedMsg)
+	require.True(t, ok)
+	require.Equal(t, 1, tableReqCount, "table fetch should only request 1 page")
+	require.True(t, fetched.PageInfo.HasNextPage)
+	require.Len(t, fetched.Prs, 2)
+
+	// Fuzzy fetch loads all pages of minimal PR data.
+	fuzzySectionMsg, ok := cmds[2]().(section.SectionMsg)
+	require.True(t, ok)
+	fuzzyMsg, ok := fuzzySectionMsg.InternalMsg.(SectionFuzzyPullRequestsFetchedMsg)
+	require.True(t, ok)
+	require.NoError(t, fuzzyMsg.Err)
+	require.Equal(t, m.LastFuzzyFetchTaskId, fuzzyMsg.TaskId)
+	require.Equal(t, 2, fuzzyReqCount, "fuzzy fetch should request all pages until HasNextPage is false")
+	require.Len(t, fuzzyMsg.Prs, 3)
+	require.Equal(t, 303, fuzzyMsg.Prs[2].Number)
+	require.Equal(t, "carol", fuzzyMsg.Prs[2].Author.Login)
 }

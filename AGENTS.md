@@ -7,12 +7,11 @@ Instructions for working in this repository (`gh-dash` personal fork).
 - **Fork & remotes**:
   - `origin`: `https://github.com/liverpool8056/gh-dash` (personal fork)
   - `upstream`: `https://github.com/dlvhdr/gh-dash.git` (upstream repository)
-- **Always patch on `robin-custom` by default**:
-  - Implement every new feature, bugfix, or customization as an individual, self-contained patch commit directly on the `robin-custom` branch.
-  - This overrides any global workflow that branches from `main`/`master` and opens a pull request.
-  - **Never** commit custom changes to `main` (keep `main` aligned with upstream), and **never** open pull requests against upstream `dlvhdr/gh-dash` unless explicitly requested.
-  - **Always base pull requests on `robin-custom`**: Whenever asked to create a PR, always base it on `robin-custom` (target `robin-custom` on `origin`, `liverpool8056/gh-dash`, e.g. `gh pr create --repo liverpool8056/gh-dash --base robin-custom`), never `main` or upstream `dlvhdr/gh-dash` unless explicitly requested.
+- **Always branch from `robin-custom` and open a PR by default**:
   - Before starting any change, ensure `robin-custom` is checked out and up to date with `origin/robin-custom`.
+  - Create a feature/fix branch from `robin-custom`, implement each change as a self-contained commit on that branch (appending its exact subject to `patches.txt`), push the branch to `origin`, and open a pull request targeting `robin-custom` on `origin` (`liverpool8056/gh-dash`, e.g. `gh pr create --repo liverpool8056/gh-dash --base robin-custom`).
+  - **Do not** commit directly on `robin-custom` unless explicitly asked by the user.
+  - **Never** commit custom changes to `main` (keep `main` aligned with upstream), and **never** open pull requests against upstream `dlvhdr/gh-dash` unless explicitly requested.
 
 ## Installed Binary & Upgrade Caveat
 
@@ -23,14 +22,13 @@ Instructions for working in this repository (`gh-dash` personal fork).
 
 Run all commands from the repository root.
 
-### Test local/uncommitted changes without creating a git tag
+### Test local/branch changes without creating a git tag
 
 ```sh
-git checkout robin-custom
 ./build-install.sh --no-tag
 ```
 
-### Build, install, tag, and push after committing on `robin-custom`
+### Build, install, tag, and push after merging into `robin-custom`
 
 Use the local HTTP proxy (`http://127.0.0.1:8118`) for Git network operations:
 
