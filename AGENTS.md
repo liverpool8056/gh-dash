@@ -9,7 +9,7 @@ Instructions for working in this repository (`gh-dash` personal fork).
   - `upstream`: `https://github.com/dlvhdr/gh-dash.git` (upstream repository)
 - **Always branch from `robin-custom` and open a PR by default**:
   - Before starting any change, ensure `robin-custom` is checked out and up to date with `origin/robin-custom`.
-  - Create a feature/fix branch from `robin-custom`, implement each change as a self-contained commit on that branch (appending its exact subject to `patches.txt`), push the branch to `origin`, and open a pull request targeting `robin-custom` on `origin` (`liverpool8056/gh-dash`, e.g. `gh pr create --repo liverpool8056/gh-dash --base robin-custom`).
+  - Create a feature/fix branch from `robin-custom`, implement each change as a self-contained commit on that branch, push the branch to `origin`, and open a pull request targeting `robin-custom` on `origin` (`liverpool8056/gh-dash`, e.g. `gh pr create --repo liverpool8056/gh-dash --base robin-custom`).
   - **Do not** commit directly on `robin-custom` unless explicitly asked by the user.
   - **Never** commit custom changes to `main` (keep `main` aligned with upstream), and **never** open pull requests against upstream `dlvhdr/gh-dash` unless explicitly requested.
 
@@ -93,9 +93,6 @@ cp -p ~/.local/share/gh/extensions/gh-dash/gh-dash.bak-<timestamp> ~/.local/shar
 - `055f59d` — `docs: add AGENTS.md with robin-custom patch, build, and rollback workflow`
 - `bcb92d9` — `fix(tui): stop refetching/paging rows when terminal regains focus`
 - `74f952c` — `chore(build): verify full patch stack in build-install.sh`
-- (this change) — `docs(agents): require pull requests to be based on robin-custom`
-
-### Patch registry (`patches.txt`)
-
-- `patches.txt` lists the exact commit subjects that make up the patch stack. `./build-install.sh` aborts (tag builds) or warns (`--no-tag`) if HEAD is not `robin-custom`, a registered patch is missing from `<upstream-tag>..HEAD`, or a commit in that range is not registered.
-- **When adding a new patch commit, append its exact subject to `patches.txt` in the same commit.** After a rebase, subjects stay the same, so the registry keeps working.
+- (earlier) — `docs(agents): require pull requests to be based on robin-custom`
+- (PR #2) — `feat(prs): load lightweight PR summaries for fuzzy search on initial load`
+- (this change) — `fix(build): remove patches.txt check so GitHub PR merges work cleanly`
