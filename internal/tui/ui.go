@@ -51,8 +51,6 @@ import (
 	"github.com/dlvhdr/gh-dash/v4/internal/tui/theme"
 )
 
-const fuzzyFetchPageSize = 100
-
 type Model struct {
 	keys             *keys.KeyMap
 	sidebar          sidebar.Model
@@ -513,12 +511,8 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			case key.Matches(msg, keys.PRKeys.FuzzyFind):
 				if prSection, ok := currSection.(*prssection.Model); ok {
 					cmd = m.prFuzzy.Open(prSection.Config.Title, prSection.Prs, prSection.CurrRow())
-					if prSection.HasMorePages() || prSection.GetIsLoading() {
+					if prSection.GetIsLoading() {
 						m.prFuzzy.SetLoading(true, prSection.TotalCount)
-					}
-					if prSection.HasMorePages() && !prSection.GetIsLoading() {
-						fetchCmds := prSection.FetchNextPageWithLimit(fuzzyFetchPageSize)
-						return m, tea.Batch(append([]tea.Cmd{cmd}, fetchCmds...)...)
 					}
 					return m, cmd
 				}
@@ -1211,15 +1205,10 @@ func (m *Model) updateSection(id int, sType string, msg tea.Msg) (cmd tea.Cmd) {
 
 	currSection := m.getCurrSection()
 	if currSection != nil && id == currSection.GetId() {
-		if fetchedMsg, ok := msg.(prssection.SectionPullRequestsFetchedMsg); ok {
+		if _, ok := msg.(prssection.SectionPullRequestsFetchedMsg); ok {
 			if m.prFuzzy.IsOpen() {
 				if prSection, ok := currSection.(*prssection.Model); ok {
 					m.prFuzzy.SetItems(prSection.Prs)
-					if prSection.HasMorePages() && len(fetchedMsg.Prs) > 0 {
-						m.prFuzzy.SetLoading(true, prSection.TotalCount)
-						fetchCmds := prSection.FetchNextPageWithLimit(fuzzyFetchPageSize)
-						return tea.Batch(append(fetchCmds, m.onViewedRowChanged())...)
-					}
 					m.prFuzzy.SetLoading(false, prSection.TotalCount)
 				}
 			}

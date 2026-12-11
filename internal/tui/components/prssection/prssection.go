@@ -500,22 +500,9 @@ func (m *Model) SelectPRAt(idx int) {
 	m.Table.SetCurrItem(idx)
 }
 
-// HasMorePages reports whether additional pages of PRs are available to fetch.
-func (m *Model) HasMorePages() bool {
-	return m != nil && m.PageInfo != nil && m.PageInfo.HasNextPage
-}
+const maxPRSearchPageSize = 100
 
 func (m *Model) FetchNextPageSectionRows() []tea.Cmd {
-	return m.fetchNextPageSectionRows(0)
-}
-
-// FetchNextPageWithLimit fetches the next page using limitOverride when > 0,
-// falling back to the section/default PrsLimit otherwise.
-func (m *Model) FetchNextPageWithLimit(limitOverride int) []tea.Cmd {
-	return m.fetchNextPageSectionRows(limitOverride)
-}
-
-func (m *Model) fetchNextPageSectionRows(limitOverride int) []tea.Cmd {
 	if m == nil {
 		return nil
 	}
@@ -547,38 +534,54 @@ func (m *Model) fetchNextPageSectionRows(limitOverride int) []tea.Cmd {
 	startCmd := m.Ctx.StartTask(task)
 	cmds = append(cmds, startCmd)
 
+	filters := m.GetFilters()
+	initialPageInfo := m.PageInfo
+	limit := m.Config.Limit
+	if limit == nil {
+		limit = &m.Ctx.Config.Defaults.PrsLimit
+	}
+	pageSize := *limit
+	if pageSize <= 0 || pageSize < maxPRSearchPageSize {
+		pageSize = maxPRSearchPageSize
+	}
+
 	fetchCmd := func() tea.Msg {
-		limit := m.Config.Limit
-		if limit == nil {
-			limit = &m.Ctx.Config.Defaults.PrsLimit
-		}
-		effectiveLimit := *limit
-		if limitOverride > 0 {
-			effectiveLimit = limitOverride
-		}
-
-		res, err := data.FetchPullRequests(m.GetFilters(), effectiveLimit, m.PageInfo)
-		if err != nil {
-			return constants.TaskFinishedMsg{
-				SectionId:   m.Id,
-				SectionType: m.Type,
-				TaskId:      taskId,
-				Err:         err,
-			}
-		}
-
 		prs := make([]prrow.Data, 0)
-		for _, pr := range res.Prs {
-			prs = append(prs, prrow.Data{Primary: &pr})
+		currentPageInfo := initialPageInfo
+		var lastPageInfo data.PageInfo
+		totalCount := 0
+
+		for {
+			res, err := data.FetchPullRequests(filters, pageSize, currentPageInfo)
+			if err != nil {
+				return constants.TaskFinishedMsg{
+					SectionId:   m.Id,
+					SectionType: m.Type,
+					TaskId:      taskId,
+					Err:         err,
+				}
+			}
+
+			totalCount = res.TotalCount
+			lastPageInfo = res.PageInfo
+			for _, pr := range res.Prs {
+				prs = append(prs, prrow.Data{Primary: &pr})
+			}
+
+			if !lastPageInfo.HasNextPage || len(res.Prs) == 0 {
+				break
+			}
+			currentPageInfo = &lastPageInfo
 		}
+
 		return constants.TaskFinishedMsg{
 			SectionId:   m.Id,
 			SectionType: m.Type,
 			TaskId:      taskId,
 			Msg: SectionPullRequestsFetchedMsg{
 				Prs:        prs,
-				TotalCount: res.TotalCount,
-				PageInfo:   res.PageInfo,
+				TotalCount: totalCount,
+				PageInfo:   lastPageInfo,
 				TaskId:     taskId,
 			},
 		}

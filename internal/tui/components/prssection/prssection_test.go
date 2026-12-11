@@ -1,15 +1,22 @@
 package prssection
 
 import (
+	"encoding/json"
+	"io"
+	"net/http"
+	"strings"
 	"testing"
 
 	tea "charm.land/bubbletea/v2"
+	gh "github.com/cli/go-gh/v2/pkg/api"
 	"github.com/stretchr/testify/require"
 
+	"github.com/dlvhdr/gh-dash/v4/internal/config"
 	"github.com/dlvhdr/gh-dash/v4/internal/data"
 	"github.com/dlvhdr/gh-dash/v4/internal/tui/components/prompt"
 	"github.com/dlvhdr/gh-dash/v4/internal/tui/components/prrow"
 	"github.com/dlvhdr/gh-dash/v4/internal/tui/components/section"
+	"github.com/dlvhdr/gh-dash/v4/internal/tui/constants"
 	"github.com/dlvhdr/gh-dash/v4/internal/tui/context"
 )
 
@@ -129,4 +136,104 @@ func TestConfirmation_AllActions(t *testing.T) {
 				"explicit y should confirm for action %q", action)
 		})
 	}
+}
+
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(req *http.Request) (*http.Response, error) {
+	return f(req)
+}
+
+func TestFetchNextPageSectionRows_FetchesAllPages(t *testing.T) {
+	reqCount := 0
+	transport := roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		reqCount++
+		var payload map[string]any
+		if reqCount == 1 {
+			payload = map[string]any{
+				"data": map[string]any{
+					"search": map[string]any{
+						"issueCount": 3,
+						"pageInfo": map[string]any{
+							"hasNextPage": true,
+							"startCursor": "s1",
+							"endCursor":   "c1",
+						},
+						"nodes": []map[string]any{
+							{"number": 101, "title": "First PR"},
+							{"number": 202, "title": "Second PR"},
+						},
+					},
+				},
+			}
+		} else {
+			payload = map[string]any{
+				"data": map[string]any{
+					"search": map[string]any{
+						"issueCount": 3,
+						"pageInfo": map[string]any{
+							"hasNextPage": false,
+							"startCursor": "s2",
+							"endCursor":   "c2",
+						},
+						"nodes": []map[string]any{
+							{"number": 303, "title": "Third PR"},
+						},
+					},
+				},
+			}
+		}
+		b, err := json.Marshal(payload)
+		require.NoError(t, err)
+		return &http.Response{
+			StatusCode: http.StatusOK,
+			Header:     http.Header{"Content-Type": []string{"application/json"}},
+			Body:       io.NopCloser(strings.NewReader(string(b))),
+		}, nil
+	})
+
+	client, err := gh.NewGraphQLClient(gh.ClientOptions{
+		Host:      "api.github.com",
+		AuthToken: "fake-token",
+		Transport: transport,
+	})
+	require.NoError(t, err)
+	data.SetClient(client)
+	defer data.SetClient(nil)
+
+	cfg := config.Config{
+		Defaults: config.Defaults{PrsLimit: 20},
+	}
+	ctx := &context.ProgramContext{
+		Config: &cfg,
+		StartTask: func(task context.Task) tea.Cmd {
+			return nil
+		},
+	}
+	m := Model{
+		BaseModel: section.BaseModel{
+			Id:     0,
+			Type:   SectionType,
+			Ctx:    ctx,
+			Config: config.SectionConfig{Title: "All PRs", Filters: "is:open"},
+		},
+	}
+
+	cmds := m.FetchNextPageSectionRows()
+	require.Len(t, cmds, 3)
+
+	msg := cmds[1]()
+	finished, ok := msg.(constants.TaskFinishedMsg)
+	require.True(t, ok)
+	require.NoError(t, finished.Err)
+
+	fetched, ok := finished.Msg.(SectionPullRequestsFetchedMsg)
+	require.True(t, ok)
+	require.Equal(t, 2, reqCount, "should fetch all pages until HasNextPage is false")
+	require.Equal(t, 3, fetched.TotalCount)
+	require.False(t, fetched.PageInfo.HasNextPage)
+	require.Len(t, fetched.Prs, 3)
+	require.Equal(t, 101, fetched.Prs[0].Primary.Number)
+	require.Equal(t, 202, fetched.Prs[1].Primary.Number)
+	require.Equal(t, 303, fetched.Prs[2].Primary.Number)
 }
