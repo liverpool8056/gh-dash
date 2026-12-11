@@ -7,11 +7,12 @@ Instructions for working in this repository (`gh-dash` personal fork).
 - **Fork & remotes**:
   - `origin`: `https://github.com/liverpool8056/gh-dash` (personal fork)
   - `upstream`: `https://github.com/dlvhdr/gh-dash.git` (upstream repository)
-- **Always patch on `robin-custom` by default**:
-  - Implement every new feature, bugfix, or customization as an individual, self-contained patch commit directly on the `robin-custom` branch.
-  - This overrides any global workflow that branches from `main`/`master` and opens a pull request.
-  - **Never** commit custom changes to `main` (keep `main` aligned with upstream), and **never** open pull requests against upstream `dlvhdr/gh-dash` unless explicitly requested.
+- **Always branch from `robin-custom` and open a PR by default**:
   - Before starting any change, ensure `robin-custom` is checked out and up to date with `origin/robin-custom`.
+  - Create a feature/fix branch from `robin-custom`, implement each change as a self-contained commit on that branch, push the branch to `origin`, and open a pull request targeting `robin-custom` on `origin` (`liverpool8056/gh-dash`, e.g. `gh pr create --repo liverpool8056/gh-dash --base robin-custom`).
+  - **Branch naming**: Prefix all feature/fix branches created from `robin-custom` with `robin-custom-` (e.g., `robin-custom-fix/...`, `robin-custom-feat/...`; `robin-custom/` cannot be used because `refs/heads/robin-custom` exists).
+  - **Do not** commit directly on `robin-custom` unless explicitly asked by the user.
+  - **Never** commit custom changes to `main` (keep `main` aligned with upstream), and **never** open pull requests against upstream `dlvhdr/gh-dash` unless explicitly requested.
 
 ## Installed Binary & Upgrade Caveat
 
@@ -34,11 +35,10 @@ ghd-test
 ### Test uncommitted changes on `robin-custom` without creating a git tag
 
 ```sh
-git checkout robin-custom
 ./build-install.sh --no-tag
 ```
 
-### Build, install, tag, and push after committing on `robin-custom`
+### Build, install, tag, and push after merging into `robin-custom`
 
 Use the local HTTP proxy (`http://127.0.0.1:8118`) for Git network operations:
 
@@ -96,10 +96,11 @@ cp -p ~/.local/share/gh/extensions/gh-dash/gh-dash.bak-<timestamp> ~/.local/shar
 - `18dc1e5` — `fix(config): skip merging global config when an explicit or repo config is used`
 - `8c8a25b` — `feat(ui): hide Issues view and footer button when issuesSections is empty`
 - `d0b87b7` — `fix(tui): disable mouse capture to restore native text selection`
-- `b89ef0b` — `feat(prs): show stacked PR icon when base branch matches another open PR`
-- `688556b` — `chore: add build-install.sh for compiling, backing up, signing, and tagging local builds`
-- `baed8b7` — `fix(build): update gh extension manifest.yml tag on install`
-- `82de7c5` — `feat(prs): add option+/ fuzzy search for current tab PRs`
-- `055f59d` — `docs: add AGENTS.md with robin-custom patch, build, and rollback workflow`
-- `bcb92d9` — `fix(tui): stop refetching/paging rows when terminal regains focus`
-- (this change) — `chore(build): verify full patch stack in build-install.sh`
+- `eed1e56` — `feat(prs): show stacked PR icon, bottom PR number, and stack position`
+- `779abac` — `chore: add build-install.sh for compiling, backing up, signing, and tagging local builds`
+- `0634188` — `fix(build): update gh extension manifest.yml tag on install`
+- `0503250` — `feat(prs): add option+/ fuzzy search for current tab PRs`
+- `aaf740e` — `docs: add AGENTS.md with robin-custom patch, build, and rollback workflow`
+- `0182cb2` — `fix(tui): stop refetching/paging rows when terminal regains focus`
+- `0f53358` — `fix(build): support build on any branch. Support 'build-install.sh --test' to build on a branch other than robin-custom`
+- (this change) — `docs(agents): require pull requests to be based on robin-custom`
