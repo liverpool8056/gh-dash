@@ -11,6 +11,7 @@ Instructions for working in this repository (`gh-dash` personal fork).
   - Implement every new feature, bugfix, or customization as an individual, self-contained patch commit directly on the `robin-custom` branch.
   - This overrides any global workflow that branches from `main`/`master` and opens a pull request.
   - **Never** commit custom changes to `main` (keep `main` aligned with upstream), and **never** open pull requests against upstream `dlvhdr/gh-dash` unless explicitly requested.
+  - **Always base pull requests on `robin-custom`**: Whenever asked to create a PR, always base it on `robin-custom` (target `robin-custom` on `origin`, `liverpool8056/gh-dash`, e.g. `gh pr create --repo liverpool8056/gh-dash --base robin-custom`), never `main` or upstream `dlvhdr/gh-dash` unless explicitly requested.
   - Before starting any change, ensure `robin-custom` is checked out and up to date with `origin/robin-custom`.
 
 ## Installed Binary & Upgrade Caveat
@@ -93,7 +94,8 @@ cp -p ~/.local/share/gh/extensions/gh-dash/gh-dash.bak-<timestamp> ~/.local/shar
 - `82de7c5` — `feat(prs): add option+/ fuzzy search for current tab PRs`
 - `055f59d` — `docs: add AGENTS.md with robin-custom patch, build, and rollback workflow`
 - `bcb92d9` — `fix(tui): stop refetching/paging rows when terminal regains focus`
-- (this change) — `chore(build): verify full patch stack in build-install.sh`
+- `74f952c` — `chore(build): verify full patch stack in build-install.sh`
+- (this change) — `docs(agents): require pull requests to be based on robin-custom`
 
 ### Patch registry (`patches.txt`)
 
