@@ -126,30 +126,104 @@ func (pr *PullRequest) renderReviewStatus() string {
 func (pr *PullRequest) renderState() string {
 	mergeCellStyle := lipgloss.NewStyle()
 
-	if pr.Data.Primary == nil {
+	if pr.Data == nil || pr.Data.Primary == nil {
 		return mergeCellStyle.Foreground(pr.Ctx.Theme.SuccessText).Render("󰜛")
 	}
 
+	var iconRendered string
 	switch pr.Data.Primary.State {
 	case "OPEN":
 		if pr.Data.Primary.IsInMergeQueue {
-			return mergeCellStyle.Foreground(pr.Ctx.Theme.WarningText).
+			iconRendered = mergeCellStyle.Foreground(pr.Ctx.Theme.WarningText).
 				Render(constants.MergeQueueIcon)
-		}
-		if pr.Data.Primary.IsDraft {
-			return mergeCellStyle.Foreground(pr.Ctx.Theme.FaintText).Render(constants.DraftIcon)
+		} else if pr.Data.Primary.IsDraft {
+			iconRendered = mergeCellStyle.Foreground(pr.Ctx.Theme.FaintText).Render(constants.DraftIcon)
 		} else {
-			return mergeCellStyle.Foreground(pr.Ctx.Styles.Colors.OpenPR).Render(constants.OpenIcon)
+			iconRendered = mergeCellStyle.Foreground(pr.Ctx.Styles.Colors.OpenPR).Render(constants.OpenIcon)
 		}
 	case "CLOSED":
-		return mergeCellStyle.Foreground(pr.Ctx.Styles.Colors.ClosedPR).
+		iconRendered = mergeCellStyle.Foreground(pr.Ctx.Styles.Colors.ClosedPR).
 			Render(constants.ClosedIcon)
 	case "MERGED":
-		return mergeCellStyle.Foreground(pr.Ctx.Styles.Colors.MergedPR).
+		iconRendered = mergeCellStyle.Foreground(pr.Ctx.Styles.Colors.MergedPR).
 			Render(constants.MergedIcon)
 	default:
-		return mergeCellStyle.Foreground(pr.Ctx.Theme.FaintText).Render("-")
+		iconRendered = mergeCellStyle.Foreground(pr.Ctx.Theme.FaintText).Render("-")
 	}
+
+	isNonCompact := pr.Ctx != nil && pr.Ctx.Config != nil && pr.Ctx.Config.Theme != nil &&
+		!pr.Ctx.Config.Theme.Ui.Table.Compact
+	if !isNonCompact {
+		return iconRendered
+	}
+
+	if pr.Data.Alert.HasAlert() {
+		dotColor := pr.alertDotColor()
+		dotPrefix := utils.GetStylePrefix(lipgloss.NewStyle().Foreground(dotColor))
+		return utils.RemoveLastReset(iconRendered) + "\n" + dotPrefix + constants.DotIcon
+	}
+
+	if pr.Data.IsHiddenReviewed {
+		faintPrefix := utils.GetStylePrefix(lipgloss.NewStyle().Foreground(pr.Ctx.Theme.FaintText))
+		return utils.RemoveLastReset(iconRendered) + "\n" + faintPrefix + constants.ApprovedIcon
+	}
+
+	return iconRendered
+}
+
+func (pr *PullRequest) alertDotColor() compat.AdaptiveColor {
+	if pr.Data.Alert.CIState == "FAILURE" || pr.Data.Alert.CIState == "ERROR" {
+		return pr.Ctx.Theme.ErrorText
+	}
+	if pr.Data.Alert.Merged {
+		return pr.Ctx.Styles.Colors.MergedPR
+	}
+	if pr.Data.Alert.ResurfacedReason != "" {
+		return pr.Ctx.Theme.WarningText
+	}
+	if pr.Data.Alert.NewComments > 0 || pr.Data.Alert.CIState == "SUCCESS" {
+		return pr.Ctx.Theme.SuccessText
+	}
+	return compat.AdaptiveColor{Light: lipgloss.Color("33"), Dark: lipgloss.Color("33")}
+}
+
+func (pr *PullRequest) renderAlertBadges(baseStyle lipgloss.Style) string {
+	if pr.Data == nil || pr.Ctx == nil {
+		return ""
+	}
+
+	var badges []string
+	appendBadge := func(fg compat.AdaptiveColor, text string) {
+		badges = append(badges, utils.GetStylePrefix(baseStyle.Foreground(fg))+text)
+	}
+
+	if pr.Data.Alert.Merged {
+		appendBadge(pr.Ctx.Styles.Colors.MergedPR, constants.MergedIcon+" Merged")
+	}
+	if pr.Data.Alert.NewComments > 0 {
+		appendBadge(pr.Ctx.Theme.SuccessText, fmt.Sprintf("+%d%s", pr.Data.Alert.NewComments, constants.CommentsIcon))
+	}
+	switch pr.Data.Alert.CIState {
+	case "SUCCESS":
+		appendBadge(pr.Ctx.Theme.SuccessText, "CI ✓")
+	case "FAILURE", "ERROR":
+		if pr.Data.Alert.FailedChecks > 0 {
+			appendBadge(pr.Ctx.Theme.ErrorText, fmt.Sprintf("CI ✗%d", pr.Data.Alert.FailedChecks))
+		} else {
+			appendBadge(pr.Ctx.Theme.ErrorText, "CI ✗")
+		}
+	}
+	switch pr.Data.Alert.ResurfacedReason {
+	case "new_commits":
+		appendBadge(pr.Ctx.Theme.WarningText, constants.CommitIcon+" new commits")
+	case "review_requested":
+		appendBadge(pr.Ctx.Theme.WarningText, constants.CodeReviewIcon+" re-requested")
+	}
+	if pr.Data.IsHiddenReviewed {
+		appendBadge(pr.Ctx.Theme.FaintText, "[hidden]")
+	}
+
+	return strings.Join(badges, " ")
 }
 
 func (pr *PullRequest) GetStatusChecksRollup() checks.CommitState {
@@ -236,13 +310,27 @@ func (pr *PullRequest) renderTitle() string {
 	if pr.IsStacked {
 		icon = constants.StackIcon
 	}
-	return components.RenderIssueTitle(
+	baseTitle := components.RenderIssueTitle(
 		pr.Ctx,
 		pr.Data.Primary.State,
 		pr.Data.Primary.Title,
 		pr.Data.Primary.Number,
 		icon,
 	)
+	if pr.Data == nil || (!pr.Data.Alert.HasAlert() && !pr.Data.IsHiddenReviewed) {
+		return baseTitle
+	}
+
+	prefix := ""
+	if pr.Data.Alert.HasAlert() {
+		dotPrefix := utils.GetStylePrefix(lipgloss.NewStyle().Foreground(pr.alertDotColor()))
+		prefix = dotPrefix + constants.DotIcon + " "
+	}
+	badges := pr.renderAlertBadges(lipgloss.NewStyle())
+	if badges == "" {
+		return prefix + baseTitle
+	}
+	return prefix + utils.RemoveLastReset(baseTitle) + " " + badges
 }
 
 func (pr *PullRequest) renderExtendedTitle(isSelected bool) string {
@@ -258,8 +346,14 @@ func (pr *PullRequest) renderExtendedTitle(isSelected bool) string {
 	if pr.IsStacked {
 		stack = " " + constants.StackIcon
 	}
+	badges := pr.renderAlertBadges(baseStyle)
+	badgeStr := ""
+	if badges != "" {
+		secondaryPrefix := utils.GetStylePrefix(baseStyle.Foreground(pr.Ctx.Theme.SecondaryText))
+		badgeStr = " " + badges + secondaryPrefix
+	}
 	top := lipgloss.JoinHorizontal(lipgloss.Top, pr.Data.Primary.Repository.NameWithOwner,
-		fmt.Sprintf(" #%d%s by %s", pr.Data.Primary.Number, stack, author))
+		fmt.Sprintf(" #%d%s%s by %s", pr.Data.Primary.Number, stack, badgeStr, author))
 	branchHidden := pr.Ctx.Config.Defaults.Layout.Prs.Base.Hidden
 	if branchHidden == nil || !*branchHidden {
 		branch := baseStyle.Render(pr.Data.Primary.HeadRefName)

@@ -267,7 +267,7 @@ func TestRenderRequestedReviewers(t *testing.T) {
 	for name, tc := range testCases {
 		t.Run(name, func(t *testing.T) {
 			prData := &data.PullRequestData{
-				ReviewRequests: data.ReviewRequestsNumber{
+				ReviewRequests: data.ReviewRequests{
 					TotalCount: len(tc.reviewRequests),
 				},
 				Reviews: data.ReviewsNumber{
@@ -314,7 +314,7 @@ func TestRenderRequestedReviewersWrapping(t *testing.T) {
 	}
 
 	prData := &data.PullRequestData{
-		ReviewRequests: data.ReviewRequestsNumber{
+		ReviewRequests: data.ReviewRequests{
 			TotalCount: len(reviewRequests),
 		},
 		Reviews: data.ReviewsNumber{

@@ -26,6 +26,7 @@ type UpdatePRMsg struct {
 	NewComment       *data.Comment
 	ReadyForReview   *bool
 	IsMerged         *bool
+	IsApproved       *bool
 	AddedAssignees   *data.Assignees
 	RemovedAssignees *data.Assignees
 	Labels           *data.PRLabels
@@ -255,8 +256,10 @@ func updatePRTask(section SectionIdentifier, pr data.RowData) GitHubTask {
 		StartText:    fmt.Sprintf("Updating PR #%d", prNumber),
 		FinishedText: fmt.Sprintf("PR #%d has been updated", prNumber),
 		Msg: func(c *exec.Cmd, err error) tea.Msg {
+			approved := err == nil
 			return UpdatePRMsg{
-				PrNumber: prNumber,
+				PrNumber:   prNumber,
+				IsApproved: &approved,
 			}
 		},
 	}
@@ -403,8 +406,10 @@ func ApprovePR(
 		StartText:    fmt.Sprintf("Approving pr #%d", prNumber),
 		FinishedText: fmt.Sprintf("pr #%d has been approved", prNumber),
 		Msg: func(c *exec.Cmd, err error) tea.Msg {
+			approved := err == nil
 			return UpdatePRMsg{
-				PrNumber: prNumber,
+				PrNumber:   prNumber,
+				IsApproved: &approved,
 			}
 		},
 	})

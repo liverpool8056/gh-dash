@@ -4,12 +4,14 @@ import (
 	"bytes"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"strings"
 	"testing"
 	"text/template"
 	"time"
 
 	tea "charm.land/bubbletea/v2"
+	"github.com/charmbracelet/x/ansi"
 
 	// "charm.land/x/exp/teatest"
 
@@ -2343,4 +2345,97 @@ func TestPRFuzzySearch_OpenMatchJumpAndCancel(t *testing.T) {
 	m.Update(tea.KeyPressMsg{Code: tea.KeyEscape})
 	require.False(t, m.prFuzzy.IsOpen())
 	require.Equal(t, 2, m.getCurrSection().CurrRow(), "esc should leave selection unchanged")
+}
+
+func TestNotificationsEmptyHidesViewAndFooterButton(t *testing.T) {
+	m := newTestPRModelForFuzzy(t)
+	m.ctx.Config.NotificationsSections = nil
+	m.ctx.Config.IssuesSections = []config.IssuesSectionConfig{{Title: "Issues", Filters: "is:open"}}
+	m.ctx.View = config.PRsView
+
+	m.switchSelectedView()
+	require.Equal(t, config.IssuesView, m.ctx.View)
+	m.switchSelectedView()
+	require.Equal(t, config.PRsView, m.ctx.View, "should skip NotificationsView when notificationsSections is empty")
+
+	footerView := ansi.Strip(m.footer.View())
+	require.Contains(t, footerView, "PRs")
+	require.Contains(t, footerView, "Issues")
+	require.NotContains(t, footerView, "")
+	require.NotContains(t, footerView, "")
+
+	// initMsg fallback to PRsView when defaults.view is notifications and notificationsSections is empty.
+	cfg := *m.ctx.Config
+	cfg.Defaults.View = config.NotificationsView
+	cfg.NotificationsSections = nil
+	m.Update(initMsg{Config: cfg})
+	require.Equal(t, config.PRsView, m.ctx.View)
+}
+
+func TestPRView_NotificationAndHideKeybindingsAndActiveEngagement(t *testing.T) {
+	store := data.NewPRStateStoreForTesting(filepath.Join(t.TempDir(), "pr-state.json"))
+	restore := data.OverridePRStateStoreForTesting(store)
+	t.Cleanup(func() {
+		_ = store.Flush()
+		restore()
+	})
+
+	m := newTestPRModelForFuzzy(t)
+	m.ctx.User = "robin"
+
+	prSec := m.prs[0].(*prssection.Model)
+	myPR := data.PullRequestData{Number: 101, Title: "Mine", State: "OPEN", Url: "https://github.com/owner/repo/pull/101"}
+	myPR.Author.Login = "robin"
+	myPR.Repository.NameWithOwner = "owner/repo"
+
+	otherPR := data.PullRequestData{Number: 202, Title: "Review me", State: "OPEN", Url: "https://github.com/owner/repo/pull/202"}
+	otherPR.Author.Login = "alice"
+	otherPR.Repository.NameWithOwner = "owner/repo"
+
+	// Fetch 1: seed baseline.
+	prSec.LastFetch.TaskId = "t1"
+	prSec.PageInfo = nil
+	m.updateSection(0, prssection.SectionType, prssection.SectionPullRequestsFetchedMsg{
+		TaskId: "t1",
+		Prs:    []prrow.Data{{Primary: &myPR}, {Primary: &otherPR}},
+	})
+	require.Len(t, prSec.Prs, 2)
+
+	// Fetch 2: comment arrives on myPR.
+	myPR2 := myPR
+	myPR2.Comments.TotalCount = 1
+	myPR2.Comments.Nodes = []data.CommentAuthorNode{{Author: struct{ Login string }{Login: "alice"}}}
+	prSec.LastFetch.TaskId = "t2"
+	prSec.PageInfo = nil
+	m.updateSection(0, prssection.SectionType, prssection.SectionPullRequestsFetchedMsg{
+		TaskId: "t2",
+		Prs:    []prrow.Data{{Primary: &myPR2}, {Primary: &otherPR}},
+	})
+	require.Equal(t, 1, prSec.GetNotificationCount())
+
+	// Active engagement via ']' clears My-PR unread notification.
+	prSec.SelectPRAt(0)
+	m.Update(tea.KeyPressMsg{Code: ']', Text: "]"})
+	require.Equal(t, 0, prSec.GetNotificationCount())
+
+	// Select other's PR #202 and press 'D' to hide it.
+	prSec.SelectPRAt(1)
+	m.Update(tea.KeyPressMsg{Code: 'D', Text: "D"})
+	require.Len(t, prSec.Prs, 1, "D should hide reviewed non-authored PR")
+
+	// Press 'H' to toggle hidden PR back into view.
+	m.Update(tea.KeyPressMsg{Code: 'H', Text: "H"})
+	require.Len(t, prSec.Prs, 2, "H should show hidden reviewed PR")
+
+	// Hide #202 again, then fuzzy-find operates on visible PRs only without panicking/mismatch.
+	m.Update(tea.KeyPressMsg{Code: 'H', Text: "H"})
+	require.Len(t, prSec.Prs, 1)
+	m.Update(tea.KeyPressMsg{Code: '/', Mod: tea.ModAlt})
+	require.True(t, m.prFuzzy.IsOpen())
+	for _, r := range "101" {
+		m.Update(tea.KeyPressMsg{Code: r, Text: string(r)})
+	}
+	m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+	require.False(t, m.prFuzzy.IsOpen())
+	require.Equal(t, 0, prSec.CurrRow())
 }

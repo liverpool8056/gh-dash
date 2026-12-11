@@ -7,9 +7,12 @@ import (
 )
 
 type Data struct {
-	Primary    *data.PullRequestData
-	Enriched   data.EnrichedPullRequestData
-	IsEnriched bool
+	Primary           *data.PullRequestData
+	Enriched          data.EnrichedPullRequestData
+	IsEnriched        bool
+	Alert             data.PRAlert
+	IsHiddenReviewed  bool
+	IsSyntheticMerged bool
 }
 
 func (data Data) GetTitle() string {

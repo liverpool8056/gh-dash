@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"strings"
 	"time"
 
 	"charm.land/log/v2"
@@ -87,17 +88,19 @@ type PullRequestData struct {
 	HeadRef struct {
 		Name string
 	}
-	Repository       Repository
-	Assignees        Assignees            `graphql:"assignees(first: 3)"`
-	Comments         Comments             `graphql:"comments"`
-	ReviewThreads    ReviewThreads        `graphql:"reviewThreads"`
-	Reviews          ReviewsNumber        `graphql:"reviews"`
-	ReviewRequests   ReviewRequestsNumber `graphql:"reviewRequests"`
-	IsDraft          bool
-	IsInMergeQueue   bool
-	Commits          LastCommitStatus `graphql:"commits(last: 1)"`
-	Labels           PRLabels         `graphql:"labels(first: 6)"`
-	MergeStateStatus MergeStateStatus `graphql:"mergeStateStatus"`
+	Repository          Repository
+	Assignees           Assignees             `graphql:"assignees(first: 3)"`
+	Comments            Comments              `graphql:"comments(last: 1)"`
+	ReviewThreads       ReviewThreads         `graphql:"reviewThreads"`
+	Reviews             ReviewsNumber         `graphql:"reviews(last: 1)"`
+	LatestReviews       LatestReviews         `graphql:"latestReviews(last: 20)"`
+	ReviewRequests      ReviewRequests        `graphql:"reviewRequests(first: 20)"`
+	ReviewRequestEvents ReviewRequestTimeline `graphql:"timelineItems(last: 1, itemTypes: [REVIEW_REQUESTED_EVENT])"`
+	IsDraft             bool
+	IsInMergeQueue      bool
+	Commits             LastCommitStatus `graphql:"commits(last: 1)"`
+	Labels              PRLabels         `graphql:"labels(first: 6)"`
+	MergeStateStatus    MergeStateStatus `graphql:"mergeStateStatus"`
 	// LinkedIssues is the issues the PR will close when merged, or that it closed.
 	LinkedIssues LinkedIssues `graphql:"closingIssuesReferences"`
 }
@@ -106,14 +109,29 @@ type LinkedIssues struct {
 	TotalCount int
 }
 
+type LastCommitRollupContexts struct {
+	CheckRunCountsByState      []ContextCountByState
+	StatusContextCountsByState []ContextCountByState
+}
+
+type LastCommitRollup struct {
+	State    graphql.String
+	Contexts LastCommitRollupContexts `graphql:"contexts(last: 1)"`
+}
+
+type LastCommitStatusCommit struct {
+	Oid               graphql.String
+	CommittedDate     time.Time
+	StatusCheckRollup LastCommitRollup
+}
+
+type LastCommitStatusNode struct {
+	Commit LastCommitStatusCommit
+}
+
 type LastCommitStatus struct {
-	Nodes []struct {
-		Commit struct {
-			StatusCheckRollup struct {
-				State graphql.String
-			}
-		}
-	}
+	TotalCount int
+	Nodes      []LastCommitStatusNode
 }
 
 type CheckRun struct {
@@ -278,8 +296,16 @@ type ReviewComments struct {
 	TotalCount int
 }
 
+type CommentAuthorNode struct {
+	Author struct {
+		Login string
+	}
+	UpdatedAt time.Time
+}
+
 type Comments struct {
 	TotalCount int
+	Nodes      []CommentAuthorNode
 }
 
 type ReviewThreads struct {
@@ -295,8 +321,33 @@ type Review struct {
 	UpdatedAt time.Time
 }
 
+type ReviewAuthorNode struct {
+	Author struct {
+		Login string
+	}
+	State     string
+	UpdatedAt time.Time
+}
+
 type ReviewsNumber struct {
 	TotalCount int
+	Nodes      []ReviewAuthorNode
+}
+
+type LatestReviewNode struct {
+	Author struct {
+		Login string
+	}
+	State       string
+	SubmittedAt *time.Time
+	UpdatedAt   time.Time
+	Commit      struct {
+		Oid string
+	}
+}
+
+type LatestReviews struct {
+	Nodes []LatestReviewNode
 }
 
 type Reviews struct {
@@ -370,13 +421,26 @@ type ReviewRequestNode struct {
 	} `graphql:"requestedReviewer"`
 }
 
-type ReviewRequestsNumber struct {
-	TotalCount int
-}
-
 type ReviewRequests struct {
 	TotalCount int
 	Nodes      []ReviewRequestNode
+}
+
+type ReviewRequestedEvent struct {
+	CreatedAt         time.Time
+	RequestedReviewer struct {
+		User RequestedReviewerUser `graphql:"... on User"`
+		Team RequestedReviewerTeam `graphql:"... on Team"`
+	} `graphql:"requestedReviewer"`
+}
+
+type ReviewRequestTimelineNode struct {
+	ReviewRequestedEvent ReviewRequestedEvent `graphql:"... on ReviewRequestedEvent"`
+}
+
+type ReviewRequestTimeline struct {
+	TotalCount int
+	Nodes      []ReviewRequestTimelineNode
 }
 
 func (r ReviewRequestNode) GetReviewerDisplayName() string {
@@ -466,6 +530,122 @@ func (data PullRequestData) GetUpdatedAt() time.Time {
 
 func (data PullRequestData) GetCreatedAt() time.Time {
 	return data.CreatedAt
+}
+
+// Key returns the canonical "owner/repo#number" identifier for this PR.
+func (data PullRequestData) Key() string {
+	return fmt.Sprintf("%s#%d", data.Repository.NameWithOwner, data.Number)
+}
+
+// HeadOid returns the head commit SHA if present, or empty string.
+func (data PullRequestData) HeadOid() string {
+	if len(data.Commits.Nodes) == 0 {
+		return ""
+	}
+	return string(data.Commits.Nodes[0].Commit.Oid)
+}
+
+// HeadCommittedAt returns the timestamp of the head commit, or zero time.
+func (data PullRequestData) HeadCommittedAt() time.Time {
+	if len(data.Commits.Nodes) == 0 {
+		return time.Time{}
+	}
+	return data.Commits.Nodes[0].Commit.CommittedDate
+}
+
+// CommitCount returns the total commit count reported for this PR.
+func (data PullRequestData) CommitCount() int {
+	return data.Commits.TotalCount
+}
+
+// CIState returns the overall statusCheckRollup state (e.g. SUCCESS, FAILURE, PENDING), or "".
+func (data PullRequestData) CIState() string {
+	if len(data.Commits.Nodes) == 0 {
+		return ""
+	}
+	return string(data.Commits.Nodes[0].Commit.StatusCheckRollup.State)
+}
+
+// FailedChecksCount returns the total number of failing check runs and status contexts on the head commit.
+func (data PullRequestData) FailedChecksCount() int {
+	if len(data.Commits.Nodes) == 0 {
+		return 0
+	}
+	contexts := data.Commits.Nodes[0].Commit.StatusCheckRollup.Contexts
+	failed := 0
+	for _, c := range contexts.CheckRunCountsByState {
+		if checks.IsConclusionAFailure(string(c.State)) || string(c.State) == "ERROR" {
+			failed += int(c.Count)
+		}
+	}
+	for _, c := range contexts.StatusContextCountsByState {
+		if checks.IsConclusionAFailure(string(c.State)) || string(c.State) == "ERROR" {
+			failed += int(c.Count)
+		}
+	}
+	return failed
+}
+
+// LatestCommentAuthor returns the login of the most recent issue comment author, or "".
+func (data PullRequestData) LatestCommentAuthor() string {
+	if len(data.Comments.Nodes) == 0 {
+		return ""
+	}
+	return data.Comments.Nodes[len(data.Comments.Nodes)-1].Author.Login
+}
+
+// LatestReviewAuthor returns the login of the most recent review author, or "".
+func (data PullRequestData) LatestReviewAuthor() string {
+	if len(data.Reviews.Nodes) == 0 {
+		return ""
+	}
+	return data.Reviews.Nodes[len(data.Reviews.Nodes)-1].Author.Login
+}
+
+// MyLatestReview returns the most recent submitted (non-PENDING) review by login, or nil.
+func (data PullRequestData) MyLatestReview(login string) *LatestReviewNode {
+	if login == "" {
+		return nil
+	}
+	var best *LatestReviewNode
+	for i := range data.LatestReviews.Nodes {
+		node := &data.LatestReviews.Nodes[i]
+		if !strings.EqualFold(node.Author.Login, login) {
+			continue
+		}
+		if node.State == "" || node.State == "PENDING" {
+			continue
+		}
+		if best == nil || node.UpdatedAt.After(best.UpdatedAt) {
+			best = node
+		}
+	}
+	return best
+}
+
+// HasDirectReviewRequest reports whether login currently appears in reviewRequests.
+func (data PullRequestData) HasDirectReviewRequest(login string) bool {
+	if login == "" {
+		return false
+	}
+	for _, req := range data.ReviewRequests.Nodes {
+		if strings.EqualFold(req.RequestedReviewer.User.Login, login) {
+			return true
+		}
+	}
+	return false
+}
+
+// LatestReviewRequestEvent returns details of the most recent REVIEW_REQUESTED_EVENT if present.
+func (data PullRequestData) LatestReviewRequestEvent() (createdAt time.Time, userLogin string, teamSlug string, ok bool) {
+	if len(data.ReviewRequestEvents.Nodes) == 0 {
+		return time.Time{}, "", "", false
+	}
+	ev := data.ReviewRequestEvents.Nodes[len(data.ReviewRequestEvents.Nodes)-1].ReviewRequestedEvent
+	if ev.CreatedAt.IsZero() {
+		return time.Time{}, "", "", false
+	}
+	return ev.CreatedAt, ev.RequestedReviewer.User.Login, ev.RequestedReviewer.Team.Slug, true
 }
 
 // ToPullRequestData converts EnrichedPullRequestData to PullRequestData
@@ -622,6 +802,37 @@ func FetchPullRequest(prUrl string) (EnrichedPullRequestData, error) {
 		return EnrichedPullRequestData{}, err
 	}
 	log.Info("Successfully fetched PR", "url", prUrl)
+
+	return queryResult.Resource.PullRequest, nil
+}
+
+// FetchPullRequestBasic fetches lightweight PullRequestData fields for a single PR URL.
+func FetchPullRequestBasic(prUrl string) (PullRequestData, error) {
+	var err error
+	if client == nil {
+		client, err = gh.DefaultGraphQLClient()
+		if err != nil {
+			return PullRequestData{}, err
+		}
+	}
+
+	var queryResult struct {
+		Resource struct {
+			PullRequest PullRequestData `graphql:"... on PullRequest"`
+		} `graphql:"resource(url: $url)"`
+	}
+	parsedUrl, err := url.Parse(prUrl)
+	if err != nil {
+		return PullRequestData{}, err
+	}
+	variables := map[string]any{
+		"url": githubv4.URI{URL: parsedUrl},
+	}
+	log.Debug("Fetching basic PR", "url", prUrl)
+	err = client.Query("FetchPullRequestBasic", &queryResult, variables)
+	if err != nil {
+		return PullRequestData{}, err
+	}
 
 	return queryResult.Resource.PullRequest, nil
 }

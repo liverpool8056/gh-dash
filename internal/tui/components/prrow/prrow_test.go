@@ -7,7 +7,6 @@ import (
 	"charm.land/lipgloss/v2"
 	"charm.land/lipgloss/v2/compat"
 	"github.com/charmbracelet/x/ansi"
-	graphql "github.com/cli/shurcooL-graphql"
 	checks "github.com/dlvhdr/x/gh-checks"
 
 	"github.com/dlvhdr/gh-dash/v4/internal/config"
@@ -40,13 +39,7 @@ func TestGetStatusChecksRollup(t *testing.T) {
 				Data: &Data{
 					Primary: &data.PullRequestData{
 						Commits: data.LastCommitStatus{
-							Nodes: []struct {
-								Commit struct {
-									StatusCheckRollup struct {
-										State graphql.String
-									}
-								}
-							}{},
+							Nodes: []data.LastCommitStatusNode{},
 						},
 					},
 				},
@@ -59,22 +52,10 @@ func TestGetStatusChecksRollup(t *testing.T) {
 				Data: &Data{
 					Primary: &data.PullRequestData{
 						Commits: data.LastCommitStatus{
-							Nodes: []struct {
-								Commit struct {
-									StatusCheckRollup struct {
-										State graphql.String
-									}
-								}
-							}{
+							Nodes: []data.LastCommitStatusNode{
 								{
-									Commit: struct {
-										StatusCheckRollup struct {
-											State graphql.String
-										}
-									}{
-										StatusCheckRollup: struct {
-											State graphql.String
-										}{
+									Commit: data.LastCommitStatusCommit{
+										StatusCheckRollup: data.LastCommitRollup{
 											State: "SUCCESS",
 										},
 									},
@@ -92,22 +73,10 @@ func TestGetStatusChecksRollup(t *testing.T) {
 				Data: &Data{
 					Primary: &data.PullRequestData{
 						Commits: data.LastCommitStatus{
-							Nodes: []struct {
-								Commit struct {
-									StatusCheckRollup struct {
-										State graphql.String
-									}
-								}
-							}{
+							Nodes: []data.LastCommitStatusNode{
 								{
-									Commit: struct {
-										StatusCheckRollup struct {
-											State graphql.String
-										}
-									}{
-										StatusCheckRollup: struct {
-											State graphql.String
-										}{
+									Commit: data.LastCommitStatusCommit{
+										StatusCheckRollup: data.LastCommitRollup{
 											State: "FAILURE",
 										},
 									},
@@ -470,5 +439,79 @@ func TestRenderNumComments(t *testing.T) {
 
 	if got := (&PullRequest{Ctx: &context.ProgramContext{}}).renderNumComments(); got != "-" {
 		t.Errorf("renderNumComments() with nil Data = %q, want %q", got, "-")
+	}
+}
+
+func TestRenderAlertBadgesAndStateIndicator(t *testing.T) {
+	cfg, err := config.ParseConfig(config.Location{
+		ConfigFlag:       "../../../config/testdata/test-config.yml",
+		SkipGlobalConfig: true,
+	})
+	if err != nil {
+		t.Fatalf("ParseConfig error: %v", err)
+	}
+	thm := theme.ParseTheme(&cfg)
+
+	makePR := func(compact bool, alert data.PRAlert, hidden bool) *PullRequest {
+		c := cfg
+		c.Theme.Ui.Table.Compact = compact
+		ctx := &context.ProgramContext{
+			Config: &c,
+			Theme:  thm,
+			Styles: context.InitStyles(thm),
+		}
+		primary := &data.PullRequestData{
+			Number: 77,
+			Title:  "Fix notifications",
+			State:  "OPEN",
+		}
+		primary.Author.Login = "robin"
+		primary.Repository.NameWithOwner = "owner/repo"
+		return &PullRequest{
+			Ctx:     ctx,
+			Columns: []table.Column{{Title: "Title", Grow: new(bool), ComputedWidth: 80}},
+			Data: &Data{
+				Primary:          primary,
+				Alert:            alert,
+				IsHiddenReviewed: hidden,
+			},
+		}
+	}
+
+	prNonCompact := makePR(false, data.PRAlert{
+		NewComments:  3,
+		CIState:      "FAILURE",
+		FailedChecks: 2,
+		Merged:       true,
+	}, false)
+	stateCell := prNonCompact.renderState()
+	if !strings.Contains(stateCell, "\n") || !strings.Contains(ansi.Strip(stateCell), constants.DotIcon) {
+		t.Errorf("expected 2-line state cell with dot, got %q", stateCell)
+	}
+	extTitle := ansi.Strip(prNonCompact.renderExtendedTitle(true))
+	for _, want := range []string{"Merged", "+3", "CI ✗2"} {
+		if !strings.Contains(extTitle, want) {
+			t.Errorf("expected extended title %q to contain %q", extTitle, want)
+		}
+	}
+
+	prHidden := makePR(false, data.PRAlert{}, true)
+	hiddenState := ansi.Strip(prHidden.renderState())
+	if !strings.Contains(hiddenState, constants.ApprovedIcon) {
+		t.Errorf("expected hidden reviewed indicator %q in %q", constants.ApprovedIcon, hiddenState)
+	}
+	if !strings.Contains(ansi.Strip(prHidden.renderExtendedTitle(false)), "[hidden]") {
+		t.Errorf("expected [hidden] badge in extended title")
+	}
+
+	prCompact := makePR(true, data.PRAlert{
+		CIState:          "SUCCESS",
+		ResurfacedReason: "review_requested",
+	}, false)
+	compactTitle := ansi.Strip(prCompact.renderTitle())
+	for _, want := range []string{constants.DotIcon, "#77", "CI ✓", "re-requested"} {
+		if !strings.Contains(compactTitle, want) {
+			t.Errorf("expected compact title %q to contain %q", compactTitle, want)
+		}
 	}
 }

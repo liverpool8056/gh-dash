@@ -252,3 +252,45 @@ func TestFullHelpIncludesCustomNotificationBindings(t *testing.T) {
 	// Clean up
 	SetNotificationSubject(NotificationSubjectNone)
 }
+
+func TestPRNotificationAndHideKeysHelpAndRebind(t *testing.T) {
+	help := PRFullHelp()
+	if !findKeyByHelp(help, "toggle hidden reviewed PRs") {
+		t.Error("expected toggle hidden reviewed PRs in PRFullHelp")
+	}
+	if !findKeyByHelp(help, "hide/unhide reviewed PR") {
+		t.Error("expected hide/unhide reviewed PR in PRFullHelp")
+	}
+	if !findKeyByHelp(help, "mark PR notification read") {
+		t.Error("expected mark PR notification read in PRFullHelp")
+	}
+	if findKeyByHelp(help, "mark all PR notifications read") {
+		t.Error("did not expect mark all PR notifications read in PRFullHelp")
+	}
+
+	origShow := PRKeys.ToggleShowHiddenPrs
+	origHide := PRKeys.ToggleHidePr
+	origRead := PRKeys.MarkPrNotificationRead
+	defer func() {
+		PRKeys.ToggleShowHiddenPrs = origShow
+		PRKeys.ToggleHidePr = origHide
+		PRKeys.MarkPrNotificationRead = origRead
+	}()
+
+	if err := rebindPRKeys([]config.Keybinding{
+		{Builtin: "toggleShowHiddenPrs", Key: "V"},
+		{Builtin: "toggleHidePr", Key: "Z"},
+		{Builtin: "markPrNotificationRead", Key: "M"},
+	}); err != nil {
+		t.Fatalf("rebindPRKeys failed: %v", err)
+	}
+	if got := PRKeys.ToggleShowHiddenPrs.Keys(); len(got) != 1 || got[0] != "V" {
+		t.Errorf("expected rebound toggleShowHiddenPrs to V, got %v", got)
+	}
+	if got := PRKeys.ToggleHidePr.Keys(); len(got) != 1 || got[0] != "Z" {
+		t.Errorf("expected rebound toggleHidePr to Z, got %v", got)
+	}
+	if got := PRKeys.MarkPrNotificationRead.Keys(); len(got) != 1 || got[0] != "M" {
+		t.Errorf("expected rebound markPrNotificationRead to M, got %v", got)
+	}
+}

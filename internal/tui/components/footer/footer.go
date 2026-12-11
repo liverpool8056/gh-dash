@@ -176,16 +176,22 @@ func (m *Model) renderViewSwitcher(ctx *context.ProgramContext) string {
 		user = ctx.Styles.Common.FooterStyle.Render("@" + ctx.User)
 	}
 
-	parts := []string{
-		ctx.Styles.ViewSwitcher.ViewsSeparator.PaddingLeft(1).
-			Render(m.renderViewButton(config.NotificationsView)),
-		ctx.Styles.ViewSwitcher.ViewsSeparator.Render(viewSeparator),
-		m.renderViewButton(config.PRsView),
+	var viewButtons []string
+	if len(ctx.Config.NotificationsSections) > 0 {
+		viewButtons = append(viewButtons, m.renderViewButton(config.NotificationsView))
 	}
+	viewButtons = append(viewButtons, m.renderViewButton(config.PRsView))
 	if len(ctx.Config.IssuesSections) > 0 {
-		parts = append(parts,
-			ctx.Styles.ViewSwitcher.ViewsSeparator.Render(viewSeparator),
-			m.renderViewButton(config.IssuesView))
+		viewButtons = append(viewButtons, m.renderViewButton(config.IssuesView))
+	}
+
+	parts := make([]string, 0, len(viewButtons)*2+5)
+	for i, btn := range viewButtons {
+		if i == 0 {
+			parts = append(parts, ctx.Styles.ViewSwitcher.ViewsSeparator.PaddingLeft(1).Render(btn))
+		} else {
+			parts = append(parts, ctx.Styles.ViewSwitcher.ViewsSeparator.Render(viewSeparator), btn)
+		}
 	}
 	parts = append(parts,
 		lipgloss.NewStyle().Background(ctx.Styles.Common.FooterStyle.GetBackground()).Foreground(

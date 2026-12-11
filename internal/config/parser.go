@@ -87,11 +87,23 @@ type SectionConfig struct {
 }
 
 type PrsSectionConfig struct {
-	Title   string
-	Filters string
-	Limit   *int            `yaml:"limit,omitempty"`
-	Layout  PrsLayoutConfig `yaml:"layout,omitempty"`
-	Type    *ViewType       `yaml:"type,omitempty"`
+	Title         string
+	Filters       string
+	Limit         *int            `yaml:"limit,omitempty"`
+	Layout        PrsLayoutConfig `yaml:"layout,omitempty"`
+	Type          *ViewType       `yaml:"type,omitempty"`
+	Notifications *bool           `yaml:"notifications,omitempty"`
+	HideReviewed  *bool           `yaml:"hideReviewed,omitempty"`
+}
+
+// NotificationsEnabled reports whether PR notifications are enabled for this section (defaults to true).
+func (c PrsSectionConfig) NotificationsEnabled() bool {
+	return c.Notifications == nil || *c.Notifications
+}
+
+// HideReviewedEnabled reports whether hiding reviewed PRs is enabled for this section (defaults to true).
+func (c PrsSectionConfig) HideReviewedEnabled() bool {
+	return c.HideReviewed == nil || *c.HideReviewed
 }
 
 type IssuesSectionConfig struct {
