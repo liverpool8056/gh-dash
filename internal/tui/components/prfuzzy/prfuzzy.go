@@ -22,6 +22,7 @@ import (
 type prItem struct {
 	prIndex     int
 	number      int
+	url         string
 	author      string
 	title       string
 	searchText  string
@@ -49,6 +50,7 @@ type Model struct {
 	loading           bool
 	totalCount        int
 	confirmedPRNumber int
+	confirmedPRUrl    string
 }
 
 // NewModel constructs a closed PR fuzzy-finder modal.
@@ -107,6 +109,7 @@ func (m *Model) Open(sectionTitle string, prs []prrow.Data, currentIdx int) tea.
 	m.open = true
 	m.loading = false
 	m.confirmedPRNumber = 0
+	m.confirmedPRUrl = ""
 	m.totalCount = len(prs)
 	m.input.SetValue("")
 	m.buildItems(prs)
@@ -130,6 +133,7 @@ func (m *Model) OpenFuzzy(sectionTitle string, prs []data.FuzzyPullRequestData, 
 	m.open = true
 	m.loading = false
 	m.confirmedPRNumber = 0
+	m.confirmedPRUrl = ""
 	m.totalCount = len(prs)
 	m.input.SetValue("")
 	m.buildFuzzyItems(prs)
@@ -176,6 +180,11 @@ func (m *Model) SetFuzzyItems(prs []data.FuzzyPullRequestData) {
 // ConfirmedPRNumber returns the PR number of the last confirmed selection.
 func (m Model) ConfirmedPRNumber() int {
 	return m.confirmedPRNumber
+}
+
+// ConfirmedPRUrl returns the PR URL of the last confirmed selection.
+func (m Model) ConfirmedPRUrl() string {
+	return m.confirmedPRUrl
 }
 
 // SetItems refreshes the PR items while keeping the current search query.
@@ -227,18 +236,18 @@ func (m *Model) buildItems(prs []prrow.Data) {
 		if pr.Primary == nil {
 			continue
 		}
-		m.items = append(m.items, makePRItem(idx, pr.Primary.Number, pr.Primary.Author.Login, pr.Primary.Title))
+		m.items = append(m.items, makePRItem(idx, pr.Primary.Number, pr.Primary.Url, pr.Primary.Author.Login, pr.Primary.Title))
 	}
 }
 
 func (m *Model) buildFuzzyItems(prs []data.FuzzyPullRequestData) {
 	m.items = make([]prItem, 0, len(prs))
 	for idx, pr := range prs {
-		m.items = append(m.items, makePRItem(idx, pr.Number, pr.Author.Login, pr.Title))
+		m.items = append(m.items, makePRItem(idx, pr.Number, pr.Url, pr.Author.Login, pr.Title))
 	}
 }
 
-func makePRItem(idx, number int, author, rawTitle string) prItem {
+func makePRItem(idx, number int, prUrl, author, rawTitle string) prItem {
 	title := strings.NewReplacer("\r\n", " ", "\n", " ", "\r", " ", "\t", " ").Replace(rawTitle)
 	numPart := fmt.Sprintf("#%d", number)
 	authorPart := fmt.Sprintf("@%s", author)
@@ -246,6 +255,7 @@ func makePRItem(idx, number int, author, rawTitle string) prItem {
 	return prItem{
 		prIndex:     idx,
 		number:      number,
+		url:         prUrl,
 		author:      author,
 		title:       title,
 		searchText:  searchText,
@@ -366,8 +376,10 @@ func (m *Model) Update(msg tea.Msg) (selectedPRIndex int, confirmed bool, cmd te
 				item := m.items[m.matches[m.selected].itemIndex]
 				prIdx := item.prIndex
 				prNum := item.number
+				prUrl := item.url
 				m.Close()
 				m.confirmedPRNumber = prNum
+				m.confirmedPRUrl = prUrl
 				return prIdx, true, nil
 			}
 			m.Close()
