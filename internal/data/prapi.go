@@ -512,6 +512,7 @@ type PullRequestsResponse struct {
 type FuzzyPullRequestData struct {
 	Number int
 	Title  string
+	Url    string
 	Author struct {
 		Login string
 	}
@@ -669,6 +670,54 @@ func FetchPullRequestsForFuzzy(query string) ([]FuzzyPullRequestData, error) {
 	}
 
 	return all, nil
+}
+
+// FetchPullRequestRow fetches table-level PullRequestData for a single PR by URL.
+func FetchPullRequestRow(prUrl string) (PullRequestData, error) {
+	var err error
+	if client == nil {
+		if config.IsFeatureEnabled(config.FF_MOCK_DATA) {
+			http.DefaultTransport.(*http.Transport).TLSClientConfig = &tls.Config{
+				InsecureSkipVerify: true,
+			}
+			client, err = gh.NewGraphQLClient(
+				gh.ClientOptions{Host: "localhost:3000", AuthToken: "fake-token"},
+			)
+		} else {
+			opts := gh.ClientOptions{}
+			if os.Getenv("LOG_LEVEL") == "debug" {
+				logger := NewHTTPLogger(0)
+				opts.Log = &logger
+				opts.LogVerboseHTTP = true
+				opts.LogColorize = true
+			}
+			client, err = gh.NewGraphQLClient(opts)
+		}
+		if err != nil {
+			return PullRequestData{}, err
+		}
+	}
+
+	var queryResult struct {
+		Resource struct {
+			PullRequest PullRequestData `graphql:"... on PullRequest"`
+		} `graphql:"resource(url: $url)"`
+	}
+	parsedUrl, err := url.Parse(prUrl)
+	if err != nil {
+		return PullRequestData{}, err
+	}
+	variables := map[string]any{
+		"url": githubv4.URI{URL: parsedUrl},
+	}
+	log.Debug("Fetching single PR row", "url", prUrl)
+	if err := client.Query("FetchPullRequestRow", &queryResult, variables); err != nil {
+		return PullRequestData{}, err
+	}
+	if queryResult.Resource.PullRequest.Number == 0 {
+		return PullRequestData{}, fmt.Errorf("pull request not found: %s", prUrl)
+	}
+	return queryResult.Resource.PullRequest, nil
 }
 
 func FetchPullRequest(prUrl string) (EnrichedPullRequestData, error) {
