@@ -2413,7 +2413,7 @@ func TestPRFuzzySearch_JumpsToUnloadedPR(t *testing.T) {
 	m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
 	require.False(t, m.prFuzzy.IsOpen())
 	require.Equal(t, 505, prSec.PendingJumpPRNumber)
-	require.True(t, prSec.GetIsLoading(), "should fetch next table page to locate #505")
+	require.False(t, prSec.GetIsLoading(), "should not blank table while fetching #505")
 
 	jumpTaskId := prSec.LastFetch.TaskId
 	m.tasks[jumpTaskId] = context.Task{Id: jumpTaskId, State: context.TaskStart}
@@ -2433,4 +2433,78 @@ func TestPRFuzzySearch_JumpsToUnloadedPR(t *testing.T) {
 	})
 	require.Zero(t, prSec.PendingJumpPRNumber)
 	require.Equal(t, 3, m.getCurrSection().CurrRow(), "should jump to #505 once page arrives")
+}
+
+func TestPRFuzzySearch_JumpsToUnloadedPRByURL(t *testing.T) {
+	m := newTestPRModelForFuzzy(t)
+	prSec := m.prs[0].(*prssection.Model)
+	prSec.TotalCount = 4
+	prSec.PageInfo = &data.PageInfo{
+		HasNextPage: true,
+		StartCursor: "s1",
+		EndCursor:   "c1",
+	}
+	fuzzy606 := data.FuzzyPullRequestData{
+		Number: 606,
+		Title:  "Unloaded PR by URL",
+		Url:    "https://github.com/owner/repo/pull/606",
+	}
+	fuzzy606.Author.Login = "frank"
+	prSec.FuzzyPrs = []data.FuzzyPullRequestData{
+		{Number: 101, Title: "Initial setup"},
+		{Number: 202, Title: "Fix flaky auth check"},
+		{Number: 303, Title: "Improve cache hit ratio"},
+		fuzzy606,
+	}
+
+	m.Update(tea.KeyPressMsg{Code: '/', Mod: tea.ModAlt})
+	require.True(t, m.prFuzzy.IsOpen())
+	for _, r := range "606" {
+		m.Update(tea.KeyPressMsg{Code: r, Text: string(r)})
+	}
+	m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+	require.False(t, m.prFuzzy.IsOpen())
+	require.Equal(t, 606, prSec.PendingJumpPRNumber)
+	require.False(t, prSec.GetIsLoading(), "should not blank table while loading single PR")
+	require.NotEmpty(t, prSec.LastJumpFetchTaskId)
+
+	jumpTaskId := prSec.LastJumpFetchTaskId
+	pr606 := &data.PullRequestData{
+		Number: 606,
+		Title:  "Unloaded PR by URL",
+		Url:    "https://github.com/owner/repo/pull/606",
+		State:  "OPEN",
+	}
+	pr606.Author.Login = "frank"
+	pr606.Repository.NameWithOwner = "owner/repo"
+	m.tasks[jumpTaskId] = context.Task{Id: jumpTaskId, State: context.TaskStart}
+	m.Update(constants.TaskFinishedMsg{
+		SectionId:   prSec.Id,
+		SectionType: prssection.SectionType,
+		TaskId:      jumpTaskId,
+		Msg: prssection.SectionSinglePullRequestFetchedMsg{
+			Pr:     prrow.Data{Primary: pr606},
+			TaskId: jumpTaskId,
+		},
+	})
+	require.Zero(t, prSec.PendingJumpPRNumber)
+	require.Equal(t, 3, m.getCurrSection().CurrRow(), "should jump to #606 once single PR arrives")
+	require.Len(t, prSec.Prs, 4)
+
+	// Subsequent paginated fetch containing #606 should deduplicate it.
+	pageTaskId := "fetching_prs_0_next"
+	prSec.LastFetch.TaskId = pageTaskId
+	m.tasks[pageTaskId] = context.Task{Id: pageTaskId, State: context.TaskStart}
+	m.Update(constants.TaskFinishedMsg{
+		SectionId:   prSec.Id,
+		SectionType: prssection.SectionType,
+		TaskId:      pageTaskId,
+		Msg: prssection.SectionPullRequestsFetchedMsg{
+			Prs:        []prrow.Data{{Primary: pr606}},
+			TotalCount: 4,
+			PageInfo:   data.PageInfo{HasNextPage: false, EndCursor: "c2"},
+			TaskId:     pageTaskId,
+		},
+	})
+	require.Len(t, prSec.Prs, 4, "should not duplicate #606 when later page arrives")
 }

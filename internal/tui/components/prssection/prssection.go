@@ -33,6 +33,7 @@ type Model struct {
 	FuzzyPrs             []data.FuzzyPullRequestData
 	IsFuzzyLoading       bool
 	LastFuzzyFetchTaskId string
+	LastJumpFetchTaskId  string
 	PendingJumpPRNumber  int
 	cfg                  config.PrsSectionConfig
 }
@@ -212,7 +213,12 @@ func (m *Model) Update(msg tea.Msg) (section.Section, tea.Cmd) {
 	case SectionPullRequestsFetchedMsg:
 		if m.LastFetch.TaskId == msg.TaskId {
 			if m.PageInfo != nil {
-				m.Prs = append(m.Prs, msg.Prs...)
+				for _, pr := range msg.Prs {
+					if pr.Primary != nil && m.IndexOfPR(pr.Primary.Number, pr.Primary.Url) >= 0 {
+						continue
+					}
+					m.Prs = append(m.Prs, pr)
+				}
 			} else {
 				m.Prs = msg.Prs
 			}
@@ -222,6 +228,17 @@ func (m *Model) Update(msg tea.Msg) (section.Section, tea.Cmd) {
 			m.Table.SetRows(m.BuildRows())
 			m.Table.SetLastUpdated(time.Now())
 			m.UpdateTotalItemsCount(m.TotalCount)
+		}
+
+	case SectionSinglePullRequestFetchedMsg:
+		if m.LastJumpFetchTaskId == msg.TaskId && msg.Pr.Primary != nil {
+			idx := m.IndexOfPR(msg.Pr.Primary.Number, msg.Pr.Primary.Url)
+			if idx < 0 {
+				m.Prs = append(m.Prs, msg.Pr)
+				idx = len(m.Prs) - 1
+			}
+			m.PendingJumpPRNumber = 0
+			m.SelectPRAt(idx)
 		}
 
 	case SectionFuzzyPullRequestsFetchedMsg:
@@ -506,6 +523,11 @@ type SectionFuzzyPullRequestsFetchedMsg struct {
 	Err    error
 }
 
+type SectionSinglePullRequestFetchedMsg struct {
+	Pr     prrow.Data
+	TaskId string
+}
+
 func (m *Model) GetCurrRow() data.RowData {
 	idx := m.Table.GetCurrItem()
 	if idx < 0 || idx >= len(m.Prs) {
@@ -526,6 +548,18 @@ func (m *Model) SelectPRAt(idx int) {
 
 // IndexOfPRNumber returns the slice index of the PR with prNumber in m.Prs, or -1.
 func (m *Model) IndexOfPRNumber(prNumber int) int {
+	return m.IndexOfPR(prNumber, "")
+}
+
+// IndexOfPR returns the slice index of the PR matching prUrl (when non-empty) or prNumber in m.Prs, or -1.
+func (m *Model) IndexOfPR(prNumber int, prUrl string) int {
+	if prUrl != "" {
+		for i, pr := range m.Prs {
+			if pr.Primary != nil && pr.Primary.Url == prUrl {
+				return i
+			}
+		}
+	}
 	for i, pr := range m.Prs {
 		if pr.Primary != nil && pr.Primary.Number == prNumber {
 			return i
@@ -571,15 +605,18 @@ func (m *Model) fetchNextPageSectionRows(limitOverride int) []tea.Cmd {
 	taskId := fmt.Sprintf("fetching_prs_%d_%s", m.Id, startCursor)
 	m.LastFetch.TaskId = taskId
 	m.LastFetch.At = time.Now()
+	startText := fmt.Sprintf(`Fetching PRs for "%s"`, m.Config.Title)
+	finishedText := fmt.Sprintf(`PRs for "%s" have been fetched`, m.Config.Title)
+	if m.PendingJumpPRNumber > 0 {
+		startText = fmt.Sprintf("Loading PR #%d...", m.PendingJumpPRNumber)
+		finishedText = fmt.Sprintf("Loaded PR #%d", m.PendingJumpPRNumber)
+	}
 	task := context.Task{
-		Id:        taskId,
-		StartText: fmt.Sprintf(`Fetching PRs for "%s"`, m.Config.Title),
-		FinishedText: fmt.Sprintf(
-			`PRs for "%s" have been fetched`,
-			m.Config.Title,
-		),
-		State: context.TaskStart,
-		Error: nil,
+		Id:           taskId,
+		StartText:    startText,
+		FinishedText: finishedText,
+		State:        context.TaskStart,
+		Error:        nil,
 	}
 	startCmd := m.Ctx.StartTask(task)
 	cmds = append(cmds, startCmd)
@@ -645,15 +682,59 @@ func (m *Model) fetchNextPageSectionRows(limitOverride int) []tea.Cmd {
 		})
 	}
 
-	cmds = append(cmds, m.SetIsLoading(true))
+	if len(m.Prs) == 0 || m.PendingJumpPRNumber == 0 {
+		cmds = append(cmds, m.SetIsLoading(true))
+	}
 
 	return cmds
+}
+
+// FetchAndSelectPRByUrl fetches a single unloaded PR by URL without blanking the table.
+func (m *Model) FetchAndSelectPRByUrl(prNumber int, prUrl string) []tea.Cmd {
+	if m == nil || prUrl == "" {
+		return nil
+	}
+	taskId := fmt.Sprintf("fetching_single_pr_%d_%d", m.Id, prNumber)
+	m.LastJumpFetchTaskId = taskId
+	m.PendingJumpPRNumber = prNumber
+	task := context.Task{
+		Id:           taskId,
+		StartText:    fmt.Sprintf("Loading PR #%d...", prNumber),
+		FinishedText: fmt.Sprintf("Loaded PR #%d", prNumber),
+		State:        context.TaskStart,
+		Error:        nil,
+	}
+	startCmd := m.Ctx.StartTask(task)
+	sectionId := m.Id
+	sectionType := m.Type
+	fetchCmd := func() tea.Msg {
+		pr, err := data.FetchPullRequestRow(prUrl)
+		if err != nil {
+			return constants.TaskFinishedMsg{
+				SectionId:   sectionId,
+				SectionType: sectionType,
+				TaskId:      taskId,
+				Err:         err,
+			}
+		}
+		return constants.TaskFinishedMsg{
+			SectionId:   sectionId,
+			SectionType: sectionType,
+			TaskId:      taskId,
+			Msg: SectionSinglePullRequestFetchedMsg{
+				Pr:     prrow.Data{Primary: &pr},
+				TaskId: taskId,
+			},
+		}
+	}
+	return []tea.Cmd{startCmd, fetchCmd}
 }
 
 func (m *Model) ResetRows() {
 	m.Prs = nil
 	m.FuzzyPrs = nil
 	m.IsFuzzyLoading = false
+	m.LastJumpFetchTaskId = ""
 	m.PendingJumpPRNumber = 0
 	m.BaseModel.ResetRows()
 }
