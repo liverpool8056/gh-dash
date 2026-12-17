@@ -213,16 +213,24 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			if confirmed {
 				if prSection, ok := currSection.(*prssection.Model); ok {
 					prNum := m.prFuzzy.ConfirmedPRNumber()
+					prUrl := m.prFuzzy.ConfirmedPRUrl()
 					if prNum > 0 {
-						if idx := prSection.IndexOfPRNumber(prNum); idx >= 0 {
+						if idx := prSection.IndexOfPR(prNum, prUrl); idx >= 0 {
 							prSection.SelectPRAt(idx)
 							return m, tea.Batch(fzCmd, m.onViewedRowChanged())
+						}
+						if prUrl != "" {
+							return m, tea.Batch(append([]tea.Cmd{fzCmd}, prSection.FetchAndSelectPRByUrl(prNum, prUrl)...)...)
 						}
 						if prSection.PageInfo != nil && prSection.PageInfo.HasNextPage {
 							prSection.PendingJumpPRNumber = prNum
 							if !prSection.GetIsLoading() {
-								return m, tea.Batch(append([]tea.Cmd{fzCmd}, prSection.FetchNextPageWithLimit(100)...)...)
+								return m, tea.Batch(append([]tea.Cmd{fzCmd}, prSection.FetchNextPageWithLimit(50)...)...)
 							}
+							return m, fzCmd
+						}
+						if prSection.GetIsLoading() {
+							prSection.PendingJumpPRNumber = prNum
 							return m, fzCmd
 						}
 					}
@@ -797,10 +805,15 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				task.State = context.TaskError
 				task.Error = msg.Err
 				if msg.SectionType == prssection.SectionType && msg.SectionId >= 0 && msg.SectionId < len(m.prs) {
-					if prSection, ok := m.prs[msg.SectionId].(*prssection.Model); ok && prSection.LastFetch.TaskId == msg.TaskId {
-						prSection.SetIsLoading(false)
-						if curr := m.getCurrSection(); curr != nil && curr.GetId() == msg.SectionId && m.prFuzzy.IsOpen() {
-							m.prFuzzy.SetLoading(false, prSection.TotalCount)
+					if prSection, ok := m.prs[msg.SectionId].(*prssection.Model); ok {
+						if prSection.LastFetch.TaskId == msg.TaskId {
+							prSection.SetIsLoading(false)
+							prSection.PendingJumpPRNumber = 0
+							if curr := m.getCurrSection(); curr != nil && curr.GetId() == msg.SectionId && m.prFuzzy.IsOpen() {
+								m.prFuzzy.SetLoading(false, prSection.TotalCount)
+							}
+						} else if prSection.LastJumpFetchTaskId == msg.TaskId {
+							prSection.PendingJumpPRNumber = 0
 						}
 					}
 				}
@@ -1223,14 +1236,16 @@ func (m *Model) updateSection(id int, sType string, msg tea.Msg) (cmd tea.Cmd) {
 
 	currSection := m.getCurrSection()
 	if currSection != nil && id == currSection.GetId() {
-		if _, ok := msg.(prssection.SectionPullRequestsFetchedMsg); ok {
+		if _, ok := msg.(prssection.SectionSinglePullRequestFetchedMsg); ok {
+			cmd = m.onViewedRowChanged()
+		} else if _, ok := msg.(prssection.SectionPullRequestsFetchedMsg); ok {
 			if prSection, ok := currSection.(*prssection.Model); ok {
 				if prSection.PendingJumpPRNumber > 0 {
 					if idx := prSection.IndexOfPRNumber(prSection.PendingJumpPRNumber); idx >= 0 {
 						prSection.PendingJumpPRNumber = 0
 						prSection.SelectPRAt(idx)
 					} else if prSection.PageInfo != nil && prSection.PageInfo.HasNextPage {
-						return tea.Batch(prSection.FetchNextPageWithLimit(100)...)
+						return tea.Batch(prSection.FetchNextPageWithLimit(50)...)
 					} else {
 						prSection.PendingJumpPRNumber = 0
 					}
