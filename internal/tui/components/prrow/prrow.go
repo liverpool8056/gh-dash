@@ -25,7 +25,9 @@ type PullRequest struct {
 	Columns        []table.Column
 	ShowAuthorIcon bool
 	// IsStacked: open PR whose base is another open PR's head branch.
-	IsStacked bool
+	IsStacked       bool
+	StackRootNumber int
+	StackPosition   int
 }
 
 func (pr *PullRequest) getTextStyle() lipgloss.Style {
@@ -231,17 +233,23 @@ func keepSameSpacesOnAddDeletions(str string) string {
 	)
 }
 
-func (pr *PullRequest) renderTitle() string {
-	icon := ""
-	if pr.IsStacked {
-		icon = constants.StackIcon
+func (pr *PullRequest) stackBadge() string {
+	if !pr.IsStacked {
+		return ""
 	}
+	if pr.StackRootNumber > 0 && pr.StackPosition > 0 {
+		return fmt.Sprintf("%s#%d:%d", constants.StackIcon, pr.StackRootNumber, pr.StackPosition)
+	}
+	return constants.StackIcon
+}
+
+func (pr *PullRequest) renderTitle() string {
 	return components.RenderIssueTitle(
 		pr.Ctx,
 		pr.Data.Primary.State,
 		pr.Data.Primary.Title,
 		pr.Data.Primary.Number,
-		icon,
+		pr.stackBadge(),
 	)
 }
 
@@ -255,8 +263,8 @@ func (pr *PullRequest) renderExtendedTitle(isSelected bool) string {
 	author := baseStyle.Bold(true).Render(fmt.Sprintf("@%s",
 		pr.Data.Primary.GetAuthor(pr.Ctx.Theme, pr.ShowAuthorIcon)))
 	stack := ""
-	if pr.IsStacked {
-		stack = " " + constants.StackIcon
+	if badge := pr.stackBadge(); badge != "" {
+		stack = " " + badge
 	}
 	top := lipgloss.JoinHorizontal(lipgloss.Top, pr.Data.Primary.Repository.NameWithOwner,
 		fmt.Sprintf(" #%d%s by %s", pr.Data.Primary.Number, stack, author))
