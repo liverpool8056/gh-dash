@@ -469,29 +469,81 @@ func GetSectionColumns(
 	}
 }
 
-func (m Model) BuildRows() []table.Row {
-	var rows []table.Row
-	currItem := m.Table.GetCurrItem()
-	// Per-repo set of head branches of open PRs, to detect stacked PRs.
-	openHeadRefs := map[string]map[string]bool{}
-	for _, pr := range m.Prs {
+type openPRRef struct {
+	number  int
+	baseRef string
+}
+
+func buildOpenHeadRefs(prs []prrow.Data) map[string]map[string]openPRRef {
+	openHeadRefs := map[string]map[string]openPRRef{}
+	for _, pr := range prs {
 		if pr.Primary == nil || pr.Primary.State != "OPEN" {
 			continue
 		}
 		repo := pr.Primary.Repository.NameWithOwner
 		if openHeadRefs[repo] == nil {
-			openHeadRefs[repo] = map[string]bool{}
+			openHeadRefs[repo] = map[string]openPRRef{}
 		}
-		openHeadRefs[repo][pr.Primary.HeadRefName] = true
+		head := pr.Primary.HeadRefName
+		if existing, ok := openHeadRefs[repo][head]; !ok || pr.Primary.Number < existing.number {
+			openHeadRefs[repo][head] = openPRRef{
+				number:  pr.Primary.Number,
+				baseRef: pr.Primary.BaseRefName,
+			}
+		}
 	}
+	return openHeadRefs
+}
+
+// resolveStackInfo walks up BaseRefName -> HeadRefName links among open PRs in
+// the same repo. It returns whether the PR is stacked on another open PR, the
+// bottom (root) PR number of the stack, and the 1-indexed position in the stack.
+func resolveStackInfo(
+	pr *data.PullRequestData,
+	openHeadRefs map[string]map[string]openPRRef,
+) (isStacked bool, rootNumber int, position int) {
+	if pr == nil || pr.State != "OPEN" {
+		return false, 0, 0
+	}
+	repoRefs := openHeadRefs[pr.Repository.NameWithOwner]
+	if len(repoRefs) == 0 {
+		return false, 0, 0
+	}
+
+	visited := map[int]bool{pr.Number: true}
+	root := pr.Number
+	pos := 1
+	baseRef := pr.BaseRefName
+	for {
+		parent, ok := repoRefs[baseRef]
+		if !ok || visited[parent.number] {
+			break
+		}
+		visited[parent.number] = true
+		root = parent.number
+		pos++
+		baseRef = parent.baseRef
+	}
+	if pos <= 1 {
+		return false, 0, 0
+	}
+	return true, root, pos
+}
+
+func (m Model) BuildRows() []table.Row {
+	var rows []table.Row
+	currItem := m.Table.GetCurrItem()
+	openHeadRefs := buildOpenHeadRefs(m.Prs)
 	for i, currPr := range m.Prs {
-		stacked := currPr.Primary != nil && currPr.Primary.State == "OPEN" &&
-			openHeadRefs[currPr.Primary.Repository.NameWithOwner][currPr.Primary.BaseRefName]
+		stacked, stackRoot, stackPos := resolveStackInfo(currPr.Primary, openHeadRefs)
 		prModel := prrow.PullRequest{
-			Ctx:     m.Ctx,
-			Data:    &currPr,
-			Columns: m.Table.Columns, ShowAuthorIcon: m.ShowAuthorIcon,
-			IsStacked: stacked,
+			Ctx:             m.Ctx,
+			Data:            &currPr,
+			Columns:         m.Table.Columns,
+			ShowAuthorIcon:  m.ShowAuthorIcon,
+			IsStacked:       stacked,
+			StackRootNumber: stackRoot,
+			StackPosition:   stackPos,
 		}
 		rows = append(
 			rows,

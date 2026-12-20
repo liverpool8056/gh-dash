@@ -10,6 +10,7 @@ Instructions for working in this repository (`gh-dash` personal fork).
 - **Always branch from `robin-custom` and open a PR by default**:
   - Before starting any change, ensure `robin-custom` is checked out and up to date with `origin/robin-custom`.
   - Create a feature/fix branch from `robin-custom`, implement each change as a self-contained commit on that branch, push the branch to `origin`, and open a pull request targeting `robin-custom` on `origin` (`liverpool8056/gh-dash`, e.g. `gh pr create --repo liverpool8056/gh-dash --base robin-custom`).
+  - **Branch naming**: Prefix all feature/fix branches created from `robin-custom` with `robin-custom-` (e.g., `robin-custom-fix/...`, `robin-custom-feat/...`; `robin-custom/` cannot be used because `refs/heads/robin-custom` exists).
   - **Do not** commit directly on `robin-custom` unless explicitly asked by the user.
   - **Never** commit custom changes to `main` (keep `main` aligned with upstream), and **never** open pull requests against upstream `dlvhdr/gh-dash` unless explicitly requested.
 

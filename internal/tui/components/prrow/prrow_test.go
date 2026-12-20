@@ -472,3 +472,40 @@ func TestRenderNumComments(t *testing.T) {
 		t.Errorf("renderNumComments() with nil Data = %q, want %q", got, "-")
 	}
 }
+
+func TestStackBadgeAndRenderTitle(t *testing.T) {
+	ctx := &context.ProgramContext{
+		Theme: *theme.DefaultTheme,
+		Config: &config.Config{
+			Theme: &config.ThemeConfig{
+				Ui: config.UIThemeConfig{
+					Table: config.TableUIThemeConfig{Compact: true},
+				},
+			},
+		},
+	}
+
+	pr := &PullRequest{
+		Ctx: ctx,
+		Data: &Data{
+			Primary: &data.PullRequestData{
+				Number: 102,
+				State:  "OPEN",
+				Title:  "Third in stack",
+			},
+		},
+		IsStacked:       true,
+		StackRootNumber: 100,
+		StackPosition:   3,
+	}
+
+	if got := pr.stackBadge(); got != constants.StackIcon+"#100:3" {
+		t.Errorf("stackBadge() = %q, want %q", got, constants.StackIcon+"#100:3")
+	}
+
+	rendered := ansi.Strip(pr.renderTitle())
+	wantPrefix := "#102 " + constants.StackIcon + "#100:3 "
+	if !strings.HasPrefix(rendered, wantPrefix) {
+		t.Errorf("renderTitle() = %q, want prefix %q", rendered, wantPrefix)
+	}
+}
