@@ -499,12 +499,12 @@ func TestStackBadgeAndRenderTitle(t *testing.T) {
 		StackPosition:   3,
 	}
 
-	if got := pr.stackBadge(); got != constants.StackIcon+"#100:3" {
-		t.Errorf("stackBadge() = %q, want %q", got, constants.StackIcon+"#100:3")
+	if got := pr.stackBadge(); got != constants.StackIcon+" #100:3" {
+		t.Errorf("stackBadge() = %q, want %q", got, constants.StackIcon+" #100:3")
 	}
 
 	rendered := ansi.Strip(pr.renderTitle())
-	wantPrefix := "#102 " + constants.StackIcon + "#100:3 "
+	wantPrefix := "#102 " + constants.StackIcon + " #100:3 "
 	if !strings.HasPrefix(rendered, wantPrefix) {
 		t.Errorf("renderTitle() = %q, want prefix %q", rendered, wantPrefix)
 	}

@@ -238,7 +238,7 @@ func (pr *PullRequest) stackBadge() string {
 		return ""
 	}
 	if pr.StackRootNumber > 0 && pr.StackPosition > 0 {
-		return fmt.Sprintf("%s#%d:%d", constants.StackIcon, pr.StackRootNumber, pr.StackPosition)
+		return fmt.Sprintf("%s #%d:%d", constants.StackIcon, pr.StackRootNumber, pr.StackPosition)
 	}
 	return constants.StackIcon
 }

@@ -291,43 +291,50 @@ func TestResolveStackInfo(t *testing.T) {
 		makeStackPR("owner/repo", 104, "OPEN", "on-merged", "merged-base"),
 		makeStackPR("owner/repo", 300, "OPEN", "cycle-a", "cycle-b"),
 		makeStackPR("owner/repo", 301, "OPEN", "cycle-b", "cycle-a"),
+		makeStackPR("owner/repo", 400, "OPEN", "standalone", "main"),
 	}
 
-	openHeadRefs := buildOpenHeadRefs(prs)
+	openIdx := buildOpenPRIndex(prs)
 
-	// Root PR is not stacked.
-	stacked, root, pos := resolveStackInfo(prs[0].Primary, openHeadRefs)
-	require.False(t, stacked)
-	require.Equal(t, 0, root)
-	require.Equal(t, 0, pos)
+	// Bottom PR of the stack gets root=100, pos=1.
+	stacked, root, pos := resolveStackInfo(prs[0].Primary, openIdx)
+	require.True(t, stacked)
+	require.Equal(t, 100, root)
+	require.Equal(t, 1, pos)
 
 	// Second PR in stack.
-	stacked, root, pos = resolveStackInfo(prs[1].Primary, openHeadRefs)
+	stacked, root, pos = resolveStackInfo(prs[1].Primary, openIdx)
 	require.True(t, stacked)
 	require.Equal(t, 100, root)
 	require.Equal(t, 2, pos)
 
 	// Third PR in stack points back to bottom PR 100 at position 3.
-	stacked, root, pos = resolveStackInfo(prs[2].Primary, openHeadRefs)
+	stacked, root, pos = resolveStackInfo(prs[2].Primary, openIdx)
 	require.True(t, stacked)
 	require.Equal(t, 100, root)
 	require.Equal(t, 3, pos)
 
 	// Different repo with same branch names is not stacked.
-	stacked, root, pos = resolveStackInfo(prs[3].Primary, openHeadRefs)
+	stacked, root, pos = resolveStackInfo(prs[3].Primary, openIdx)
 	require.False(t, stacked)
 	require.Equal(t, 0, root)
 	require.Equal(t, 0, pos)
 
 	// Base PR is MERGED, so child is not treated as stacked.
-	stacked, root, pos = resolveStackInfo(prs[5].Primary, openHeadRefs)
+	stacked, root, pos = resolveStackInfo(prs[5].Primary, openIdx)
 	require.False(t, stacked)
 	require.Equal(t, 0, root)
 	require.Equal(t, 0, pos)
 
 	// Cycle terminates safely.
-	stacked, root, pos = resolveStackInfo(prs[6].Primary, openHeadRefs)
+	stacked, root, pos = resolveStackInfo(prs[6].Primary, openIdx)
 	require.True(t, stacked)
 	require.Equal(t, 301, root)
 	require.Equal(t, 2, pos)
+
+	// Standalone PR is not stacked.
+	stacked, root, pos = resolveStackInfo(prs[8].Primary, openIdx)
+	require.False(t, stacked)
+	require.Equal(t, 0, root)
+	require.Equal(t, 0, pos)
 }

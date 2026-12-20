@@ -474,38 +474,54 @@ type openPRRef struct {
 	baseRef string
 }
 
-func buildOpenHeadRefs(prs []prrow.Data) map[string]map[string]openPRRef {
-	openHeadRefs := map[string]map[string]openPRRef{}
+type openPRIndex struct {
+	byHead   map[string]map[string]openPRRef
+	hasChild map[string]map[string]bool
+}
+
+func buildOpenPRIndex(prs []prrow.Data) openPRIndex {
+	idx := openPRIndex{
+		byHead:   map[string]map[string]openPRRef{},
+		hasChild: map[string]map[string]bool{},
+	}
 	for _, pr := range prs {
 		if pr.Primary == nil || pr.Primary.State != "OPEN" {
 			continue
 		}
 		repo := pr.Primary.Repository.NameWithOwner
-		if openHeadRefs[repo] == nil {
-			openHeadRefs[repo] = map[string]openPRRef{}
+		if idx.byHead[repo] == nil {
+			idx.byHead[repo] = map[string]openPRRef{}
 		}
 		head := pr.Primary.HeadRefName
-		if existing, ok := openHeadRefs[repo][head]; !ok || pr.Primary.Number < existing.number {
-			openHeadRefs[repo][head] = openPRRef{
+		if existing, ok := idx.byHead[repo][head]; !ok || pr.Primary.Number < existing.number {
+			idx.byHead[repo][head] = openPRRef{
 				number:  pr.Primary.Number,
 				baseRef: pr.Primary.BaseRefName,
 			}
 		}
+		if pr.Primary.BaseRefName != head {
+			if idx.hasChild[repo] == nil {
+				idx.hasChild[repo] = map[string]bool{}
+			}
+			idx.hasChild[repo][pr.Primary.BaseRefName] = true
+		}
 	}
-	return openHeadRefs
+	return idx
 }
 
 // resolveStackInfo walks up BaseRefName -> HeadRefName links among open PRs in
-// the same repo. It returns whether the PR is stacked on another open PR, the
-// bottom (root) PR number of the stack, and the 1-indexed position in the stack.
+// the same repo. It returns whether the PR is part of a stack (either stacked on
+// another open PR or the bottom PR of a stack), the bottom (root) PR number,
+// and the 1-indexed position in the stack.
 func resolveStackInfo(
 	pr *data.PullRequestData,
-	openHeadRefs map[string]map[string]openPRRef,
+	idx openPRIndex,
 ) (isStacked bool, rootNumber int, position int) {
 	if pr == nil || pr.State != "OPEN" {
 		return false, 0, 0
 	}
-	repoRefs := openHeadRefs[pr.Repository.NameWithOwner]
+	repo := pr.Repository.NameWithOwner
+	repoRefs := idx.byHead[repo]
 	if len(repoRefs) == 0 {
 		return false, 0, 0
 	}
@@ -524,7 +540,7 @@ func resolveStackInfo(
 		pos++
 		baseRef = parent.baseRef
 	}
-	if pos <= 1 {
+	if pos <= 1 && !idx.hasChild[repo][pr.HeadRefName] {
 		return false, 0, 0
 	}
 	return true, root, pos
@@ -533,9 +549,9 @@ func resolveStackInfo(
 func (m Model) BuildRows() []table.Row {
 	var rows []table.Row
 	currItem := m.Table.GetCurrItem()
-	openHeadRefs := buildOpenHeadRefs(m.Prs)
+	openIdx := buildOpenPRIndex(m.Prs)
 	for i, currPr := range m.Prs {
-		stacked, stackRoot, stackPos := resolveStackInfo(currPr.Primary, openHeadRefs)
+		stacked, stackRoot, stackPos := resolveStackInfo(currPr.Primary, openIdx)
 		prModel := prrow.PullRequest{
 			Ctx:             m.Ctx,
 			Data:            &currPr,
